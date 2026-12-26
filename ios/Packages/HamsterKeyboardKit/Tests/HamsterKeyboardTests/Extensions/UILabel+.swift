@@ -5,6 +5,7 @@
 //  Created by morse on 2023/10/26.
 //
 
+import UIKit
 import XCTest
 
 @testable import HamsterKeyboardKit
@@ -18,7 +19,8 @@ final class UILabel_: XCTestCase {
     // Put teardown code here. This method is called after the invocation of each test method in the class.
   }
 
-  func testFontSizeMapping() throws {
+  @MainActor
+  func testFontSizeMapping() async {
     let targetSize = CGSize(width: 100, height: 100)
 
     for fontSize in 10 ... 30 {

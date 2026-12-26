@@ -5,6 +5,7 @@ from collections import deque
 from pathlib import Path
 import plistlib
 import re
+import shlex
 import sys
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
@@ -231,10 +232,34 @@ def check_workflow(platform, paths, runners):
     return jobs
 
 
+def check_ios_xcodebuild(jobs):
+    archives = []
+    for job in jobs.values():
+        for step in job["steps"]:
+            commands = step.get("run", "").replace("\\\n", "").splitlines()
+            for command in commands:
+                if not re.match(r"^\s*xcodebuild\s", command):
+                    continue
+                args = shlex.split(command, comments=True)
+                options = {arg.split("=", 1)[0] for arg in args if arg.startswith("-")}
+                require(not ({"-arch", "-destination"} <= options),
+                        "iOS xcodebuild must not combine -arch and -destination")
+                if args[1:2] == ["archive"]:
+                    archives.append(args)
+    require(len(archives) == 1, "Expected one iOS xcodebuild archive command")
+    args = archives[0]
+    require("-destination" in args, "iOS archive must specify -destination")
+    destination_index = args.index("-destination") + 1
+    require(args[destination_index:destination_index + 1] == ["generic/platform=iOS"],
+            "iOS archive must target generic/platform=iOS")
+    require("ARCHS=arm64" in args, "iOS archive must set ARCHS=arm64")
+
+
 def main():
     try:
         check_ios()
         ios = check_workflow("ios", ["ios/**", "scripts/**"], {"build": "macos-15", "test": "macos-15"})
+        check_ios_xcodebuild(ios)
         require("HamsterKit" in ios["test"]["strategy"]["matrix"]["package"], "iOS test job must include HamsterKit")
         require(all("submodules" not in job["steps"][0]["with"] for job in ios.values()),
                 "iOS job should not check out submodules")

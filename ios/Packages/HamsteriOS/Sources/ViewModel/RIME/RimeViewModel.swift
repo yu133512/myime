@@ -64,7 +64,7 @@ public class RimeViewModel {
   lazy var settings: [SettingSectionModel] = [
     .init(
       title: "简繁切换",
-      footer: "配置文件中`switches`简繁转换选项的配置名称，默认值为内置万象方案中的选项配置（s2t）；若使用雾凇拼音等方案可改为 traditionalization。",
+      footer: "填写方案配置文件中 `switches` 下的简繁转换选项名。内置万象全拼和九宫格方案均使用 traditionalization，使用其他方案时请填写该方案的选项名。",
       items: [
         .init(
           icon: UIImage(systemName: "square.and.pencil"),

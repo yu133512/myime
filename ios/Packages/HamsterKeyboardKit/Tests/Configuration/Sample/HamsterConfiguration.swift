@@ -34,7 +34,9 @@ extension HamsterConfiguration {
       displayChineseEnglishSwitchButton: true,
       chineseEnglishSwitchButtonIsOnLeftOfSpaceButton: true,
       enableNineGridOfNumericKeyboard: true,
-      enterDirectlyOnScreenByNineGridOfNumericKeyboard: true,
+      numberKeyProcessByRimeOnNineGridOfNumericKeyboard: false,
+      leftSymbolProcessByRimeOnNineGridOfNumericKeyboard: false,
+      rightSymbolProcessByRimeOnNineGridOfNumericKeyboard: false,
       symbolsOfGridOfNumericKeyboard: ["+", "-", "*", "/"],
       lockShiftState: true,
       enableEmbeddedInputMode: true,
@@ -64,19 +66,13 @@ extension HamsterConfiguration {
       ]),
     rime: .init(
       maximumNumberOfCandidateWords: 30,
-      keyValueOfSwitchSimplifiedAndTraditional: "simplified",
+      keyValueOfSwitchSimplifiedAndTraditional: "traditionalization",
       overrideDictFiles: true),
     swipe: .init())
 
   static let sampleString = """
 # 通用配置
 general:
-  enableAppleCloud: false
-  regexOnCopyFile:
-  #    - ^.*[.]userdb.*$
-  #    - ^.*build.*$
-  #    - ^.*SharedSupport.*$
-  #    - ^.*[.]bin$
   # 内置文本编辑器参数: 是否自动换行
   textEditorLineWrappingEnabled: true
 
@@ -148,8 +144,10 @@ keyboard:
   chineseEnglishSwitchButtonIsOnLeftOfSpaceButton: false
   # 启用数字九宫格键盘
   enableNineGridOfNumericKeyboard: true
-  # (数字九宫格键盘)符号是否直接上屏
-  enterDirectlyOnScreenByNineGridOfNumericKeyboard: true
+  # 数字九宫格的数字键、左侧符号键和右侧符号键是否经过 RIME
+  numberKeyProcessByRimeOnNineGridOfNumericKeyboard: false
+  leftSymbolProcessByRimeOnNineGridOfNumericKeyboard: false
+  rightSymbolProcessByRimeOnNineGridOfNumericKeyboard: false
   symbolsOfGridOfNumericKeyboard:
     - +
     - "-"
@@ -252,7 +250,7 @@ keyboard:
 # RIME 引擎相关配置
 rime:
   maximumNumberOfCandidateWords: 100
-  keyValueOfSwitchSimplifiedAndTraditional: s2t
+  keyValueOfSwitchSimplifiedAndTraditional: traditionalization
   # RIME 重新部署时，是否覆盖词库文件
   # 如果使用自造词，需要改为 false, 否则部署时会覆盖键盘自造词文件
   overrideDictFiles: true

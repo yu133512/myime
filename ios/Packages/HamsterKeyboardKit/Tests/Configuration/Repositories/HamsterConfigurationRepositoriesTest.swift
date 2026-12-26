@@ -6,7 +6,6 @@
 //
 
 import Foundation
-import os
 import XCTest
 // import ZippyJSON
 
@@ -45,7 +44,6 @@ final class HamsterConfigurationRepositoriesTest: XCTestCase {
   /// 测试 yaml 文件到导入和导入
   func testLoadAndSaveYaml() throws {
     let tempYamlPath = FileManager.default.temporaryDirectory.appendingPathComponent("Hamster.yaml")
-    Logger.statistics.debug("tempYamlPath: \(tempYamlPath.path)")
     let config = HamsterConfiguration.preview
     let configRepositories = HamsterConfigurationRepositories.shared
     try configRepositories.saveToYAML(config: config, path: tempYamlPath)
@@ -56,7 +54,6 @@ final class HamsterConfigurationRepositoriesTest: XCTestCase {
   /// 测试保存至 UserDefaults
   func testLoadAndSaveUserDefault() throws {
     let tempYamlPath = FileManager.default.temporaryDirectory.appendingPathComponent("Hamster.yaml")
-    Logger.statistics.debug("tempYamlPath: \(tempYamlPath.path)")
     if let data = HamsterConfiguration.sampleString.data(using: .utf8) {
       FileManager.default.createFile(atPath: tempYamlPath.path, contents: data)
     } else {
@@ -74,7 +71,6 @@ final class HamsterConfigurationRepositoriesTest: XCTestCase {
 
   func testLoadConfigYaml() throws {
     let tempYamlPath = FileManager.default.temporaryDirectory.appendingPathComponent("Hamster.yaml")
-    Logger.statistics.debug("tempYamlPath: \(tempYamlPath.path)")
     if let data = HamsterConfiguration.sampleString.data(using: .utf8) {
       FileManager.default.createFile(atPath: tempYamlPath.path, contents: data)
     } else {

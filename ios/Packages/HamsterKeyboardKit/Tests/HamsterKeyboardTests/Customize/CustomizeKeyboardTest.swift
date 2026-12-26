@@ -55,7 +55,7 @@ final class CustomizeKeyboardTest: XCTestCase {
     let keyboards = try YAMLDecoder().decode(Keyboards.self, from: data)
 
     data = try PropertyListEncoder().encode(keyboards)
-    let otherKeyboards = try JSONDecoder().decode(Keyboards.self, from: data)
+    let otherKeyboards = try PropertyListDecoder().decode(Keyboards.self, from: data)
 
     XCTAssertEqual(keyboards, otherKeyboards)
   }
@@ -133,8 +133,8 @@ extension CustomizeKeyboardTest {
     # character(value): 文本字符按键, value 是对应的输入文本
     # characterMargin(value): 空白占位字符，不显示(所以会忽略 label)，但点击会输出里面定义的 value, 如 A键 L键两侧.
     #                         注意： characterMargin 类型的宽度固定为 available
-    # keyboardType(KeyboardType): 键盘切换键，里面的 KeyboardType 包含 alphabetic/numeric/symbolic/chinese(name) 三种类型
-    # return: 回车键
+    # keyboardType(KeyboardType): 键盘切换键，如 alphabetic、numeric、symbolic、chinese 或 custom(name)
+    # enter: 回车键
     # shift：shift键, 默认为小写
     # space: 空格键
     #
@@ -157,8 +157,7 @@ extension CustomizeKeyboardTest {
     # display: BOOL 是否显示, 默认值为 true。
 
     keyboards:
-      - type: custom(26)
-        name: "中文26键"
+      - name: "中文26键"
         rows:
           - keys:
               - action: character(q)
@@ -296,7 +295,7 @@ extension CustomizeKeyboardTest {
               - action: keyboardType(alphabetic)
                 width: input
                 label: "英"
-              - action: return
+              - action: enter
                 width:
                   portrait: percentage(0.25)
                   landscape: percentage(0.195)

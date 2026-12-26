@@ -56,16 +56,24 @@ final class RimeKitTests: XCTestCase {
     XCTAssertTrue(wanxiangCandidates.contains(where: { $0.text == "你好" }), "Expected '你好' in candidates")
     Rime.shared.cleanComposition()
 
-    // Test s2t option toggle (simplified -> traditional)
-    Rime.shared.setSimplifiedChineseMode(key: "s2t", value: true)
+    // Test both directions of the simplification/traditionalization toggle.
+    let switchKey = "traditionalization"
+    Rime.shared.setSimplifiedChineseMode(key: switchKey, value: true)
     for ch in "zhongguo" {
       _ = Rime.shared.inputKey(String(ch))
     }
     let tradCandidates = Rime.shared.candidateListWithIndex(index: 0, andCount: 5)
-    print("[WanxiangTest] wanxiang s2t=true 'zhongguo' candidates: \(tradCandidates.map(\.text))")
-    XCTAssertTrue(tradCandidates.contains(where: { $0.text == "中國" }), "Expected '中國' when s2t is enabled")
+    print("[WanxiangTest] wanxiang traditionalization=true 'zhongguo' candidates: \(tradCandidates.map(\.text))")
+    XCTAssertTrue(tradCandidates.contains(where: { $0.text == "中國" }), "Expected '中國' when traditionalization is enabled")
     Rime.shared.cleanComposition()
-    Rime.shared.setSimplifiedChineseMode(key: "s2t", value: false)
+    Rime.shared.setSimplifiedChineseMode(key: switchKey, value: false)
+    for ch in "zhongguo" {
+      _ = Rime.shared.inputKey(String(ch))
+    }
+    let simplifiedCandidates = Rime.shared.candidateListWithIndex(index: 0, andCount: 5)
+    print("[WanxiangTest] wanxiang traditionalization=false 'zhongguo' candidates: \(simplifiedCandidates.map(\.text))")
+    XCTAssertTrue(simplifiedCandidates.contains(where: { $0.text == "中国" }), "Expected '中国' when traditionalization is disabled")
+    Rime.shared.cleanComposition()
 
     // Test Lua translator (super_calculator: V1+2)
     for ch in "V1+2" {
