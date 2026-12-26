@@ -52,6 +52,11 @@ final class StanderKeyboardAppearanceTest: XCTestCase {
     let context = KeyboardContext()
     let appearance = StandardKeyboardAppearance(keyboardContext: context)
     let letter = KeyboardAction.character("a")
+    // Default Chinese 26-key layout sizes the action using "A" and the Key using its labelText "a".
+    XCTAssertEqual(appearance.buttonFontSize(for: letter), 23)
+    XCTAssertEqual(appearance.buttonFontSize(for: Key(action: letter)), 26)
+
+    context.setKeyboardType(.alphabetic(.lowercased))
     XCTAssertEqual(appearance.buttonFontSize(for: letter), 26)
     XCTAssertEqual(appearance.buttonFontSize(for: Key(action: letter)), 26)
 
