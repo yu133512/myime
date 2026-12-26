@@ -7,6 +7,7 @@
 //
 
 import Combine
+import Darwin
 import HamsterKit
 import OSLog
 import UIKit
@@ -34,6 +35,14 @@ import UIKit
  您可能会注意到，KeyboardKit 自己的视图使用初始化器参数而非环境对象。这是有意为之，以便更好地传达每个视图的依赖关系。
  */
 open class KeyboardInputViewController: UIInputViewController, KeyboardController {
+  private let clipboardStore = ClipboardHistoryStore()
+  private lazy var clipboardBootTime = ClipboardChangeCursor.currentBootTime()
+  private var clipboardPolling: AnyCancellable?
+  private var clipboardChanges: AnyCancellable?
+  private var clipboardSettingsChanges: AnyCancellable?
+  private var clipboardLastChange: ClipboardChangeCursor?
+  private var clipboardRecordingEnabled: Bool?
+
   // MARK: - View Controller Lifecycle ViewController 生命周期
 
   override open func viewDidLoad() {
@@ -72,7 +81,16 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
 
   override open func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    startClipboardCapture()
 //    viewWillHandleDictationResult()
+  }
+
+  override open func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    clipboardPolling = nil
+    clipboardChanges = nil
+    clipboardSettingsChanges = nil
+    view.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.closeClipboardPanel() }
   }
 
   override open func viewDidDisappear(_ animated: Bool) {
@@ -100,6 +118,81 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
 //    setupRIME()
 //  }
 
+  private func startClipboardCapture() {
+    clipboardLastChange = nil
+    clipboardRecordingEnabled = nil
+    let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+      Task { @MainActor [weak self] in self?.captureClipboardChange() }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    clipboardPolling = AnyCancellable { timer.invalidate() }
+    clipboardChanges = NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] _ in self?.captureClipboardChange() }
+
+    var token: Int32 = 0
+    let status = notify_register_dispatch(ClipboardHistoryStore.settingsDidChangeNotification, &token, .main) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        guard let self, self.clipboardPolling != nil else { return }
+        self.clipboardLastChange = nil
+        self.clipboardRecordingEnabled = nil
+        self.captureClipboardChange()
+        self.view.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.refreshClipboardPanel() }
+      }
+    }
+    if status == 0 {
+      let settingsToken = token
+      clipboardSettingsChanges = AnyCancellable { _ = notify_cancel(settingsToken) }
+    }
+    captureClipboardChange()
+  }
+
+  private func captureClipboardChange() {
+    guard clipboardPolling != nil, viewIfLoaded?.window != nil,
+          hasFullAccess, textDocumentProxy.isSecureTextEntry != true
+    else { return }
+
+    // A settings notification or the next appearance invalidates this cache.
+    if clipboardSettingsChanges != nil, clipboardRecordingEnabled == false { return }
+
+    var observed: ClipboardChangeCursor?
+    if clipboardLastChange != nil || clipboardSettingsChanges == nil {
+      let current = ClipboardChangeCursor(count: UIPasteboard.general.changeCount, bootTime: clipboardBootTime)
+      guard !current.isSameChange(as: clipboardLastChange) else { return }
+      observed = current
+    }
+
+    do {
+      var inspected = false
+      var handledCursor: ClipboardChangeCursor?
+      let recorded = try clipboardStore.recordChange { previous in
+        inspected = true
+        let pasteboard = UIPasteboard.general
+        let cursor = ClipboardChangeCursor(count: pasteboard.changeCount, bootTime: clipboardBootTime)
+        if cursor.isSameChange(as: previous) {
+          handledCursor = cursor
+          return nil
+        }
+        let sample = ClipboardCapture.sample(
+          hasFullAccess: hasFullAccess, isEnabled: true, isSecure: textDocumentProxy.isSecureTextEntry == true,
+          previous: previous, bootTime: clipboardBootTime,
+          count: { pasteboard.changeCount }, hasStrings: { pasteboard.hasStrings },
+          types: { pasteboard.types(forItemSet: nil) }, text: { pasteboard.string }
+        )
+        handledCursor = sample?.cursor
+        return sample
+      }
+      let stateChanged = clipboardRecordingEnabled != inspected
+      clipboardRecordingEnabled = inspected
+      clipboardLastChange = inspected ? handledCursor : observed
+      if recorded || stateChanged {
+        view.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.refreshClipboardPanel() }
+      }
+    } catch {
+      view.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.refreshClipboardPanel() }
+    }
+  }
+
   // MARK: - Keyboard View Controller Lifecycle
 
   /**
@@ -126,6 +219,23 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     )
 
     // 设置键盘的View
+    keyboardRootView.makeClipboardPanel = { [weak self] onReturn in
+      guard let self, self.textDocumentProxy.isSecureTextEntry != true else { return nil }
+      return KeyboardClipboardPanel(
+        store: self.clipboardStore,
+        hasFullAccess: { [weak self] in self?.hasFullAccess == true },
+        onInsert: { [weak self] text in
+          guard let self, self.hasFullAccess, self.textDocumentProxy.isSecureTextEntry != true else { return }
+          // Route around RIME so clipboard text never enters composition or the user dictionary.
+          if !self.rimeContext.userInputKey.isEmpty {
+            self.resetInputEngine()
+          }
+          self.textDocumentProxy.insertText(text)
+        },
+        onReturn: onReturn
+      )
+    }
+
     view.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.removeFromSuperview() }
     keyboardRootView.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(keyboardRootView)
@@ -471,6 +581,9 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   ///   * textInput: 采用 UITextInput 协议的文档实例。
   override open func textDidChange(_ textInput: UITextInput?) {
     super.textDidChange(textInput)
+    if textDocumentProxy.isSecureTextEntry == true {
+      viewIfLoaded?.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.closeClipboardPanel() }
+    }
 //    performAutocomplete()
 //    performTextContextSync()
 //    tryChangeToPreferredKeyboardTypeAfterTextDidChange()

@@ -9,14 +9,14 @@ import ZIPFoundation
 
 public class FileServer {
   private let port: Int
-  private let publicDirectory: URL
+  private let paths: PublicFilePaths
   private var isRunning: Bool = false
   private let server: GCDWebServer
   private var staticBundle: Bundle?
 
   public init(port: Int, publicDirectory: URL) {
     self.port = port
-    self.publicDirectory = publicDirectory
+    self.paths = PublicFilePaths(root: publicDirectory)
     self.server = GCDWebServer()
 
     // 服务端 HTML
@@ -87,13 +87,11 @@ public class FileServer {
   }
 
   /// 容量信息
-  private func usageHandler(_ req: GCDWebServerRequest) -> GCDWebServerDataResponse? {
-    var path = "/"
-    let reqPath = req.path
-    if reqPath.hasPrefix("/api/usage") {
-      path = String(reqPath.dropFirst("/api/usage".count))
+  func usageHandler(_ req: GCDWebServerRequest) -> GCDWebServerResponse? {
+    guard let path = paths.routeSuffix(req.path, prefix: "/api/usage"),
+          let documentsDirectory = paths.resolve(routePath: path) else {
+      return GCDWebServerResponse(statusCode: 403)
     }
-    let documentsDirectory = publicDirectory.appendingPathComponent(path)
     var response = DirectoryUsageResponse()
     do {
       let fsInfo = try FileManager.default.attributesOfFileSystem(forPath: documentsDirectory.path)
@@ -112,15 +110,12 @@ public class FileServer {
   }
 
   /// 资源信息
-  func resourcesHandler(_ req: GCDWebServerRequest) -> GCDWebServerDataResponse? {
-    var path = "/"
-    let reqPath = req.path
-    if reqPath.hasPrefix("/api/resources") {
-      path = String(reqPath.dropFirst("/api/resources".count))
+  func resourcesHandler(_ req: GCDWebServerRequest) -> GCDWebServerResponse? {
+    guard let path = paths.routeSuffix(req.path, prefix: "/api/resources"),
+          let directory = paths.item(routePath: path) else {
+      return GCDWebServerResponse(statusCode: 403)
     }
-
-    let documentsDirectory = publicDirectory.appendingPathComponent(path)
-    let fm = FileManager.default
+    let documentsDirectory = directory.url
     var response: DirectoryResourcesResponse?
     do {
       response = try? DirectoryResourcesResponse(documentsDirectory)
@@ -128,11 +123,7 @@ public class FileServer {
       response?.path = path
       response?.isDir = true
 
-      let directoryContent = try fm.contentsOfDirectory(
-        at: documentsDirectory,
-        includingPropertiesForKeys: nil,
-        options: .skipsSubdirectoryDescendants
-      )
+      let directoryContent = try paths.children(of: directory).map(\.url)
 
       let items = try directoryContent
         .sorted(by: { $0.path < $1.path })
@@ -160,24 +151,19 @@ public class FileServer {
   func uploadFileHandler(_ req: GCDWebServerRequest) -> GCDWebServerResponse? {
     let override: Bool = (req.query?["override"] ?? "false") == "true"
 
-    var path = "/"
-    let reqPath = req.path
-
-    if reqPath.hasPrefix("/api/tus") {
-      path = String(reqPath.dropFirst("/api/tus".count))
+    let prefix = req.path.hasPrefix("/api/tus") ? "/api/tus" : "/api/resources"
+    guard let path = paths.routeSuffix(req.path, prefix: prefix),
+          let fileURL = paths.resolve(routePath: path) else {
+      return GCDWebServerResponse(statusCode: 403)
     }
-
-    print("upload path: \(path)")
 
     do {
       // just create directory
-      if path.hasSuffix("/") {
-        let directoryURL = publicDirectory.appendingPathComponent(path, isDirectory: true)
-        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+      if path.isEmpty || path.hasSuffix("/") {
+        try FileManager.default.createDirectory(at: fileURL, withIntermediateDirectories: true)
         return GCDWebServerDataResponse(jsonObject: [:])
       }
 
-      let fileURL = publicDirectory.appendingPathComponent(path, isDirectory: false)
       let directoryURL = fileURL.deletingLastPathComponent()
       if !FileManager.default.fileExists(atPath: directoryURL.path) {
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
@@ -203,14 +189,10 @@ public class FileServer {
   }
 
   func tusHeadHandler(_ req: GCDWebServerRequest) -> GCDWebServerResponse? {
-    var path = "/"
-    let reqPath = req.path
-
-    if reqPath.hasPrefix("/api/tus") {
-      path = String(reqPath.dropFirst("/api/tus".count))
+    guard let path = paths.routeSuffix(req.path, prefix: "/api/tus"),
+          let fileURL = paths.resolve(routePath: path) else {
+      return GCDWebServerResponse(statusCode: 403)
     }
-
-    let fileURL = publicDirectory.appendingPathComponent(path, isDirectory: false)
     var offset = 0
     if FileManager.default.fileExists(atPath: fileURL.path), let attributeInfo = try? FileManager.default.attributesOfItem(atPath: fileURL.path) {
       offset = attributeInfo[FileAttributeKey.size] as? Int ?? 0
@@ -224,23 +206,18 @@ public class FileServer {
   }
 
   func tusPatchHandler(_ req: GCDWebServerRequest) -> GCDWebServerResponse? {
-    var path = "/"
-    let reqPath = req.path
-
-    if reqPath.hasPrefix("/api/tus") {
-      path = String(reqPath.dropFirst("/api/tus".count))
+    guard let path = paths.routeSuffix(req.path, prefix: "/api/tus"),
+          let fileURL = paths.resolve(routePath: path) else {
+      return GCDWebServerResponse(statusCode: 403)
     }
-
-    let fileURL = publicDirectory.appendingPathComponent(path, isDirectory: false)
     let contentType = req.headers["Content-Type"] ?? ""
     guard contentType == "application/offset+octet-stream" else { return GCDWebServerResponse(statusCode: 415) }
     guard let offset = req.headers["Upload-Offset"], var offsetHeader = UInt64(offset) else { return GCDWebServerResponse(statusCode: 400) }
 
     do {
       // just create directory
-      if path.hasSuffix("/") {
-        let directoryURL = publicDirectory.appendingPathComponent(path, isDirectory: true)
-        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+      if path.isEmpty || path.hasSuffix("/") {
+        try FileManager.default.createDirectory(at: fileURL, withIntermediateDirectories: true)
         return GCDWebServerDataResponse(jsonObject: [:])
       }
 
@@ -279,16 +256,10 @@ public class FileServer {
 
   /// 文件下载
   func download(_ req: GCDWebServerRequest) -> GCDWebServerResponse? {
-    var path = "/"
-    let reqPath = req.path
-    if reqPath.hasPrefix("/api/raw") {
-      path = String(reqPath.dropFirst("/api/raw".count))
+    guard let path = paths.routeSuffix(req.path, prefix: "/api/raw"),
+          let items = paths.downloadItems(routePath: path, names: req.query?["files"]) else {
+      return GCDWebServerResponse(statusCode: 403)
     }
-
-    // TODO: 目前只支持zip算法压缩, 可以通过此参数扩展下载格式
-    // let algo: String = req.query["alog"] ?? "zip"
-
-    let fileNames = req.query?["files"]
     let fm = FileManager()
 
     do {
@@ -297,7 +268,7 @@ public class FileServer {
         fileURLWithPath: fm.url(
           for: .cachesDirectory,
           in: .userDomainMask,
-          appropriateFor: publicDirectory,
+          appropriateFor: paths.root,
           create: true
         )
         .path
@@ -309,35 +280,7 @@ public class FileServer {
         try fm.removeItem(at: archiveUrl)
       }
 
-      if let fileNames = fileNames {
-        guard let archive = Archive(url: archiveUrl, accessMode: .create) else {
-          return GCDWebServerDataResponse(statusCode: 500)
-        }
-
-        for fileName in fileNames.components(separatedBy: ",") {
-          let fileURL = publicDirectory.appendingPathComponent(path).appendingPathComponent(fileName)
-
-          if !fm.isDirectory(fileURL) {
-            try archive.addEntry(
-              with: fileURL.lastPathComponent, relativeTo: fileURL.deletingLastPathComponent()
-            )
-            continue
-          }
-
-          let subPaths = try fm.subpathsOfDirectory(atPath: fileURL.path)
-          let directoryPrefix = fileURL.lastPathComponent
-          for entryPath in subPaths {
-            let finalEntryPath = directoryPrefix + "/" + entryPath
-            let finalBaseURL = fileURL.deletingLastPathComponent()
-            try archive.addEntry(with: finalEntryPath, relativeTo: finalBaseURL)
-          }
-        }
-      } else {
-        try fm.zipItem(
-          at: publicDirectory.appendingPathComponent(path, isDirectory: true),
-          to: archiveUrl
-        )
-      }
+      try paths.makeArchive(items: items, at: archiveUrl)
 
       return GCDWebServerFileResponse(file: archiveUrl.path)
     } catch {
@@ -347,17 +290,10 @@ public class FileServer {
   }
 
   func deleteFileHandler(_ req: GCDWebServerRequest) -> GCDWebServerResponse? {
-    var path = "/"
-    let reqPath = req.path
-    if reqPath.hasPrefix("/api/resources") {
-      path = String(reqPath.dropFirst("/api/resources".count))
+    guard let path = paths.routeSuffix(req.path, prefix: "/api/resources"),
+          let fileURL = paths.resolve(routePath: path, allowRoot: false) else {
+      return GCDWebServerResponse(statusCode: 403)
     }
-
-    if path.isEmpty {
-      return GCDWebServerResponse(statusCode: 400)
-    }
-
-    let fileURL = publicDirectory.appendingPathComponent(path)
     do {
       try FileManager.default.removeItem(at: fileURL)
     } catch {
@@ -438,12 +374,23 @@ struct DirectoryResourcesResponse: Codable {
   }
 }
 
-extension FileManager {
-  func isDirectory(_ path: URL) -> Bool {
-    var isDirectory: ObjCBool = false
-    if fileExists(atPath: path.path, isDirectory: &isDirectory) && isDirectory.boolValue {
-      return true
+extension PublicFilePaths {
+  func makeArchive(items: [Item], at archiveURL: URL) throws {
+    let archive = try Archive(url: archiveURL, accessMode: .create)
+    for item in items {
+      try addArchiveItem(item, path: item.url.lastPathComponent, to: archive)
     }
-    return false
+  }
+
+  private func addArchiveItem(_ item: Item, path: String, to archive: Archive) throws {
+    guard let url = revalidate(item) else { return }
+    let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+    guard values.isDirectory == true || values.isRegularFile == true else { return }
+    try archive.addEntry(with: path, fileURL: url)
+    if values.isDirectory == true {
+      for child in try children(of: item) {
+        try addArchiveItem(child, path: path + "/" + child.url.lastPathComponent, to: archive)
+      }
+    }
   }
 }

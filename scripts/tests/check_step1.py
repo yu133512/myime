@@ -154,6 +154,28 @@ def check_ios():
     print(f"iOS project, targets, URL routes and {len(plists)} plists/entitlements are valid")
 
 
+def check_clipboard_storage_boundary():
+    packages = IOS / "Packages"
+    store = packages / "HamsterKit/Sources/ClipboardHistoryStore.swift"
+    directory = "Clipboard"
+    require(f'appendingPathComponent("{directory}",' in store.read_text(encoding="utf-8"),
+            "Clipboard history must have its own App Group directory")
+    sources = [
+        packages / "HamsterFileServer/Sources",
+        packages / "HamsteriOS/Sources/ViewModel/Backup",
+        packages / "HamsteriOS/Sources/UILayer/Backup",
+        packages / "HamsteriOS/Sources/ViewModel/UploadInputSchema",
+        packages / "HamsteriOS/Sources/UILayer/UploadInputSchema",
+    ]
+    for source in sources:
+        paths = list(source.rglob("*.swift"))
+        require(paths, f"Missing source coverage for {source.relative_to(ROOT)}")
+        for path in paths:
+            require(directory.casefold() not in path.read_text(encoding="utf-8-sig").casefold(),
+                    f"{path.relative_to(ROOT)} references the private clipboard store")
+    print("Clipboard directory is absent from backup and file server sources")
+
+
 def workflow_yaml(path):
     """Read the block mappings, sequences and literal strings used by these workflows."""
     lines = deque()
@@ -258,6 +280,7 @@ def check_ios_xcodebuild(jobs):
 def main():
     try:
         check_ios()
+        check_clipboard_storage_boundary()
         ios = check_workflow("ios", ["ios/**", "scripts/**"], {"build": "macos-15", "test": "macos-15"})
         check_ios_xcodebuild(ios)
         require("HamsterKit" in ios["test"]["strategy"]["matrix"]["package"], "iOS test job must include HamsterKit")

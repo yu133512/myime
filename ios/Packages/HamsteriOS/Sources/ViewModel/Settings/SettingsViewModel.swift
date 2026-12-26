@@ -129,6 +129,14 @@ public class SettingsViewModel: ObservableObject {
           }
         ),
         .init(
+          icon: UIImage(systemName: "doc.on.clipboard"),
+          text: "剪贴板",
+          accessoryType: .disclosureIndicator,
+          navigationAction: { [unowned self] in
+            self.mainViewModel.subViewSubject.send(.clipboard)
+          }
+        ),
+        .init(
           icon: UIImage(systemName: "paintpalette")!,
           text: "键盘配色",
           accessoryType: .disclosureIndicator,

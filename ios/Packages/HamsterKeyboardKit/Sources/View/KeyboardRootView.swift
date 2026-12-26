@@ -32,6 +32,8 @@ class KeyboardRootView: NibLessView {
 
   private var subscriptions = Set<AnyCancellable>()
   private var functionPanel: KeyboardFunctionPanelView?
+  private var clipboardPanel: KeyboardClipboardPanel?
+  var makeClipboardPanel: ((@escaping () -> Void) -> KeyboardClipboardPanel?)?
 
   /// 当前键盘类型
   private var currentKeyboardType: KeyboardType
@@ -225,6 +227,7 @@ class KeyboardRootView: NibLessView {
   override func setupAppearance() {
     backgroundColor = appearance.backgroundStyle.backgroundColor
     functionPanel?.setStyle(appearance.candidateBarStyle)
+    clipboardPanel?.setStyle(appearance.candidateBarStyle)
     contentMode = .redraw
   }
 
@@ -235,7 +238,7 @@ class KeyboardRootView: NibLessView {
   // MARK: - Function panel
 
   private func toggleFunctionPanel() {
-    if functionPanel != nil {
+    if functionPanel != nil || clipboardPanel != nil {
       closeFunctionPanel()
       return
     }
@@ -258,8 +261,12 @@ class KeyboardRootView: NibLessView {
       onReturn: { [weak self] in self?.closeFunctionPanel() }
     )
     functionPanel = panel
-    primaryKeyboardView.isHidden = true
     panel.setStyle(appearance.candidateBarStyle)
+    showKeysOverlay(panel)
+  }
+
+  private func showKeysOverlay(_ panel: UIView) {
+    primaryKeyboardView.isHidden = true
     addSubview(panel)
     NSLayoutConstraint.activate([
       panel.topAnchor.constraint(equalTo: toolbarView.bottomAnchor),
@@ -270,14 +277,30 @@ class KeyboardRootView: NibLessView {
   }
 
   private func closeFunctionPanel() {
-    guard let functionPanel else { return }
-    functionPanel.removeFromSuperview()
-    self.functionPanel = nil
+    guard functionPanel != nil || clipboardPanel != nil else { return }
+    functionPanel?.removeFromSuperview()
+    functionPanel = nil
+    clipboardPanel?.removeFromSuperview()
+    clipboardPanel = nil
     primaryKeyboardView.isHidden = false
+  }
+
+  func closeClipboardPanel() {
+    if clipboardPanel != nil { closeFunctionPanel() }
+  }
+
+  func refreshClipboardPanel() {
+    clipboardPanel?.reloadHistory()
   }
 
   private func handleFunctionPanelAction(_ action: KeyboardFunctionPanelItem.Action) {
     switch action {
+    case .clipboard:
+      closeFunctionPanel()
+      guard let panel = makeClipboardPanel?({ [weak self] in self?.closeClipboardPanel() }) else { return }
+      clipboardPanel = panel
+      panel.setStyle(appearance.candidateBarStyle)
+      showKeysOverlay(panel)
     case .settings:
       closeFunctionPanel()
       actionHandler.handle(.release, on: KeyboardToolbarView.openSettingsAction)

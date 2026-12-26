@@ -3,6 +3,7 @@ import UIKit
 struct KeyboardFunctionPanelItem: Equatable {
   enum Action: Equatable {
     case settings
+    case clipboard
     case switchLayout(KeyboardType)
     case toggleTraditional
   }
@@ -20,6 +21,7 @@ struct KeyboardFunctionPanelItem: Equatable {
             title: isNineGrid ? "切换到 26 键" : "切换到九键", symbol: "keyboard"),
       .init(action: .toggleTraditional, title: "简繁切换", symbol: "character",
             detail: isTraditional ? "繁" : "简"),
+      .init(action: .clipboard, title: "剪贴板", symbol: "doc.on.clipboard"),
     ]
   }
 }
@@ -50,7 +52,7 @@ final class KeyboardFunctionPanelView: UIView {
     grid.translatesAutoresizingMaskIntoConstraints = false
     addSubview(grid)
 
-    let columns = 3
+    let columns = 4
     for start in stride(from: 0, to: items.count, by: columns) {
       let row = UIStackView()
       row.spacing = 6

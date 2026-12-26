@@ -20,6 +20,8 @@ public enum SettingsSubView: String {
   
   /// 键盘设置页面
   case keyboardSettings
+
+  case clipboard
   
   /// 键盘配色页面
   case colorSchema

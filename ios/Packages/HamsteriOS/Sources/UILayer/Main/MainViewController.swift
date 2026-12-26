@@ -141,6 +141,8 @@ extension MainViewController {
       presentFinderViewController()
     case .uploadInputSchema:
       presentUploadInputSchemaViewController()
+    case .clipboard:
+      presentViewController(ClipboardHistoryViewController())
     case .keyboardSettings:
       presentKeyboardSettingsViewController()
     case .colorSchema:
