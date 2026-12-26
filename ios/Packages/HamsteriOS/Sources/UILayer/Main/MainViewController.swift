@@ -17,7 +17,6 @@ protocol SubViewControllerFactory {
   func makeKeyboardColorViewController() -> KeyboardColorViewController
   func makeKeyboardFeedbackViewController() -> KeyboardFeedbackViewController
   func makeUploadInputSchemaViewController() -> UploadInputSchemaViewController
-  func makeAppleCloudViewController() -> AppleCloudViewController
   func makeBackupViewController() -> BackupViewController
   func makeAboutViewController() -> AboutViewController
   func makeRimeViewController() -> RimeViewController
@@ -51,9 +50,6 @@ open class MainViewController: UISplitViewController {
 
   private lazy var backupViewController: BackupViewController
     = subViewControllerFactory.makeBackupViewController()
-
-  private lazy var iCloudViewController: AppleCloudViewController
-    = subViewControllerFactory.makeAppleCloudViewController()
 
   private lazy var aboutViewController: AboutViewController
     = subViewControllerFactory.makeAboutViewController()
@@ -155,8 +151,6 @@ extension MainViewController {
       presentRimeViewController()
     case .backup:
       presentBackupViewController()
-    case .iCloud:
-      presentAppleCloudViewController()
     case .about:
       presentAboutViewController()
     case .main:
@@ -200,10 +194,6 @@ extension MainViewController {
 
   func presentBackupViewController() {
     presentViewController(backupViewController)
-  }
-
-  func presentAppleCloudViewController() {
-    presentViewController(iCloudViewController)
   }
 
   func presentAboutViewController() {

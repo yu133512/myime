@@ -1,0 +1,90 @@
+name: iOS
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'ios/**'
+      - 'scripts/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check project and print Xcode version
+        run: |
+          python3 scripts/tests/check_step1.py
+          plutil -lint ios/Hamster.xcodeproj/project.pbxproj
+          xcodebuild -version
+      - name: Build schemas
+        working-directory: ios
+        run: make schema
+      - name: Archive unsigned arm64 app
+        working-directory: ios
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild archive -project Hamster.xcodeproj -scheme Hamster \
+            -destination 'generic/platform=iOS' -configuration Release -arch arm64 \
+            -archivePath "$RUNNER_TEMP/Hamster.xcarchive" \
+            ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' DEVELOPMENT_TEAM='' \
+            2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+      - name: Package and verify IPA
+        shell: bash
+        run: |
+          brew install ldid-procursus
+          mkdir -p "$RUNNER_TEMP/myime-ios"
+          bash scripts/ios/package-ipa.sh "$RUNNER_TEMP/Hamster.xcarchive" "$RUNNER_TEMP/myime-ios/MyIME.ipa"
+          cd "$RUNNER_TEMP/myime-ios"
+          shasum -a 256 MyIME.ipa > MyIME.ipa.sha256
+      - name: Upload IPA and checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: myime-ios
+          path: |
+            ${{ runner.temp }}/myime-ios/MyIME.ipa
+            ${{ runner.temp }}/myime-ios/MyIME.ipa.sha256
+          if-no-files-found: error
+      - name: Upload xcodebuild log on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
+
+  test:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - HamsterKit
+          - HamsterKeyboardKit
+          - HamsteriOS
+          - HamsterUIKit
+          - HamsterFileServer
+          - RimeKit
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Print Xcode version
+        run: xcodebuild -version
+      - name: Build test schemas
+        if: ${{ matrix.package == 'RimeKit' }}
+        working-directory: ios
+        run: make schema
+      - name: Run Swift package tests
+        env:
+          SWIFT_PACKAGE: ${{ matrix.package }}
+        run: python3 scripts/ios/test_package.py "ios/Packages/$SWIFT_PACKAGE"

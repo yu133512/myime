@@ -252,24 +252,6 @@ public extension RimeViewModel {
 
       let hamsterConfiguration = HamsterAppDependencyContainer.shared.configuration
 
-      // 先打开iCloud地址，防止Crash
-      _ = URL.iCloudDocumentURL
-
-      // 增加同步路径检测（sync_dir），检测是否有权限写入。
-      if let syncDir = FileManager.sandboxInstallationYaml.getSyncPath() {
-        if !FileManager.default.fileExists(atPath: syncDir) {
-          do {
-            try FileManager.default.createDirectory(atPath: syncDir, withIntermediateDirectories: true)
-          } catch {
-            throw "同步地址无写入权限：\(syncDir)"
-          }
-        } else {
-          if !FileManager.default.isWritableFile(atPath: syncDir) {
-            throw "同步地址无写入权限：\(syncDir)"
-          }
-        }
-      }
-
       try rimeContext.syncRime(configuration: hamsterConfiguration)
       await checkRimeLogger(filePath)
       await ProgressHUD.success("同步成功", interaction: false, delay: 1.5)
@@ -335,8 +317,6 @@ public extension RimeViewModel {
   static let rimeSyncConfigSample = """
   # id可以自定义，但不能其他终端定义的ID重复
   installation_id: "hamster"
-  # 仓的iOS中iCloud前缀路径固定为：/private/var/mobile/Library/Mobile Documents/iCloud~dev~fuxiao~app~hamsterapp/Documents
-  # iOS中的路径与MacOS及Windows的iCloud路径是不同的
-  sync_dir: "/private/var/mobile/Library/Mobile Documents/iCloud~dev~fuxiao~app~hamsterapp/Documents/sync"
+  # 省略 sync_dir 时，默认使用应用文件中的 Rime/sync。
   """
 }

@@ -185,12 +185,8 @@ open class HamsterAppDependencyContainer {
 
 extension HamsterAppDependencyContainer {
   func makeZipDocumentPickerViewController() -> UIDocumentPickerViewController {
-    let vc = UIDocumentPickerViewController(forOpeningContentTypes: [.zip])
-    if let iCloudURL = FileManager.default.url(forUbiquityContainerIdentifier: nil)?.appendingPathComponent("Documents") {
-      vc.directoryURL = iCloudURL
-    } else {
-      vc.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-    }
+    let vc = UIDocumentPickerViewController(forOpeningContentTypes: [.zip], asCopy: true)
+    vc.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
     return vc
   }
 }
@@ -249,12 +245,6 @@ extension HamsterAppDependencyContainer: FileBrowserViewModelFactory {
   func makeFileBrowserViewModel(rootURL: URL) -> FileBrowserViewModel {
     let fileBrowserViewModel = FileBrowserViewModel(rootURL: rootURL)
     return fileBrowserViewModel
-  }
-}
-
-extension HamsterAppDependencyContainer: AppleCloudViewModelFactory {
-  func makeAppleCloudViewModel() -> AppleCloudViewModel {
-    return AppleCloudViewModel(settingsViewModel: settingsViewModel)
   }
 }
 
@@ -321,11 +311,6 @@ extension HamsterAppDependencyContainer: SubViewControllerFactory {
 
   func makeKeyboardFeedbackViewController() -> KeyboardFeedbackViewController {
     KeyboardFeedbackViewController(keyboardFeedbackViewModelFactory: self)
-  }
-
-  func makeAppleCloudViewController() -> AppleCloudViewController {
-    let iCloudViewController = AppleCloudViewController(appleCloudViewModelFactory: self)
-    return iCloudViewController
   }
 
   func makeRimeViewController() -> RimeViewController {

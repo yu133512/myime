@@ -13,7 +13,7 @@ public extension HamsterPatchConfiguration {
   static let preview = HamsterPatchConfiguration(
     patch: HamsterConfiguration(
       general: GeneralConfiguration(
-        enableAppleCloud: false
+        textEditorLineWrappingEnabled: false
       ),
       toolbar: KeyboardToolbarConfiguration(
         enableToolbar: false

@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Create and validate a developer-certificate-free IPA on macOS."""
+
+import argparse
+import os
+from pathlib import Path
+import plistlib
+import re
+import stat
+import subprocess
+import tempfile
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[2]
+APP_ID = "app.myime.ios"
+KEYBOARD_ID = "app.myime.ios.keyboard"
+ENTITLEMENTS = {"com.apple.security.application-groups": ["group.app.myime"]}
+
+
+def load_plist(path):
+    with path.open("rb") as stream:
+        return plistlib.load(stream)
+
+
+def bundle_info(bundle):
+    info_path = bundle / "Info.plist"
+    if bundle.suffix == ".framework" and not info_path.is_file():
+        info_path = bundle / "Resources/Info.plist"
+    info = load_plist(info_path)
+    name = info.get("CFBundleExecutable")
+    if not isinstance(name, str) or name in ("", ".", "..") or Path(name).name != name:
+        raise ValueError(f"{info_path}: invalid CFBundleExecutable: {name!r}")
+    binary = bundle / name
+    if not binary.is_file():
+        raise ValueError(f"Missing executable: {binary}")
+    return info, binary
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def sign_bundle(info, binary, entitlements_path):
+    if load_plist(entitlements_path) != ENTITLEMENTS:
+        raise ValueError(f"{entitlements_path}: expected only the MyIME App Group")
+    run("ldid", "-I" + info["CFBundleIdentifier"], f"-S{entitlements_path}", binary)
+
+
+def sign_libraries(app):
+    # Sign real files, including the target of a versioned framework's symlink.
+    frameworks = sorted(app.rglob("*.framework"), key=lambda path: -len(path.parts))
+    binaries = dict.fromkeys(bundle_info(path)[1].resolve() for path in frameworks if path.is_dir())
+    for library in sorted(app.rglob("*.dylib")):
+        if library.is_file():
+            binaries[library.resolve()] = None
+    for binary in binaries:
+        binary.relative_to(app)
+        run("ldid", "-S", binary)
+
+
+def validate_bundle(info, binary, expected_id):
+    if info.get("CFBundleIdentifier") != expected_id:
+        raise ValueError(f"{binary}: expected bundle identifier {expected_id}")
+    minimum = info.get("MinimumOSVersion", "")
+    if not isinstance(minimum, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", minimum):
+        raise ValueError(f"{binary}: invalid MinimumOSVersion: {minimum!r}")
+    version = tuple(map(int, minimum.split(".")))
+    if version + (0,) * (3 - len(version)) > (17, 0, 0):
+        raise ValueError(f"{binary}: MinimumOSVersion {minimum} exceeds 17.0")
+    archs = subprocess.check_output(("xcrun", "lipo", "-archs", binary), text=True).split()
+    if archs != ["arm64"]:
+        raise ValueError(f"{binary}: expected arm64, got {archs}")
+    signed = plistlib.loads(subprocess.check_output(("ldid", "-e", binary)))
+    if signed != ENTITLEMENTS:
+        raise ValueError(f"{binary}: signed entitlements must contain only the MyIME App Group")
+
+
+def validate_zip(ipa, staging, app, binaries):
+    with zipfile.ZipFile(ipa) as archive:
+        bad_entry = archive.testzip()
+        if bad_entry:
+            raise ValueError(f"{ipa}: corrupt ZIP entry: {bad_entry}")
+        shared_support = app.relative_to(staging).as_posix() + "/SharedSupport/"
+        for resource in ("SharedSupport.zip", "wanxiang-mini.zip"):
+            if archive.getinfo(shared_support + resource).file_size == 0:
+                raise ValueError(f"{resource} is empty in the IPA")
+        for binary in binaries:
+            entry = archive.getinfo(binary.relative_to(staging).as_posix())
+            mode = entry.external_attr >> 16
+            if not stat.S_ISREG(mode) or not mode & stat.S_IXUSR:
+                raise ValueError(f"{entry.filename}: ZIP entry is not an executable file")
+
+
+def package(archive, output):
+    apps = sorted((archive / "Products/Applications").glob("*.app"))
+    if len(apps) != 1 or not apps[0].is_dir():
+        raise ValueError(f"{archive}: expected one archived iOS app under Products/Applications")
+    output.parent.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix=".ipa-", dir=output.parent) as temp:
+        staging = Path(temp)
+        payload = staging / "Payload"
+        payload.mkdir()
+        app = payload / apps[0].name
+        run("ditto", apps[0], app)
+        extensions = sorted((app / "PlugIns").glob("*.appex"))
+        if len(extensions) != 1 or not extensions[0].is_dir():
+            raise ValueError(f"{app}: expected one keyboard extension in PlugIns")
+        app_info, app_binary = bundle_info(app)
+        keyboard_info, keyboard_binary = bundle_info(extensions[0])
+        keyboard_attrs = keyboard_info["NSExtension"]["NSExtensionAttributes"]
+        if keyboard_attrs.get("RequestsOpenAccess") is not True:
+            raise ValueError(f"{extensions[0]}: RequestsOpenAccess must be true")
+
+        sign_libraries(app)
+        sign_bundle(keyboard_info, keyboard_binary, ROOT / "ios/HamsterKeyboard/HamsterKeyboard.entitlements")
+        sign_bundle(app_info, app_binary, ROOT / "ios/Hamster/Hamster.entitlements")
+        validate_bundle(app_info, app_binary, APP_ID)
+        validate_bundle(keyboard_info, keyboard_binary, KEYBOARD_ID)
+
+        ipa = staging / "package.ipa"
+        subprocess.run(("zip", "-qry", ipa, "Payload"), cwd=staging, check=True)
+        validate_zip(ipa, staging, app, (app_binary, keyboard_binary))
+        os.replace(ipa, output)
+    print(f"Verified IPA: {output}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path, help="path to the Hamster .xcarchive")
+    parser.add_argument("output", type=Path, help="path to the output .ipa")
+    args = parser.parse_args()
+    try:
+        package(args.archive.resolve(), args.output.resolve())
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"IPA packaging failed: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -8,6 +8,7 @@
 import CommonCrypto
 import Foundation
 import os
+import Yams
 import ZIPFoundation
 
 /// FileManager 扩展
@@ -165,35 +166,15 @@ public extension FileManager {
   // Bool 处理是否成功
   // Error: 处理失败的Error
   func unzip(_ zipURL: URL, dst: URL) async throws {
-    var tempURL = zipURL
-
-    // 检测是否为iCloudURL, 需要特殊处理
-    if zipURL.path.contains("com~apple~CloudDocs") || zipURL.path.contains("iCloud~dev~fuxiao~app~hamsterapp") {
-      // iCloud中的URL须添加安全访问资源语句，否则会异常：Operation not permitted
-      // startAccessingSecurityScopedResource与stopAccessingSecurityScopedResource必须成对出现
-      if !zipURL.startAccessingSecurityScopedResource() {
-        throw "Zip文件读取权限受限"
-      }
-
-      let tempPath = temporaryDirectory.appendingPathComponent(zipURL.lastPathComponent)
-
-      // 临时文件如果存在需要先删除
-      if fileExists(atPath: tempPath.path) {
-        try removeItem(at: tempPath)
-      }
-
-      try copyItem(atPath: zipURL.path, toPath: tempPath.path)
-
-      // 停止读取url文件
-      zipURL.stopAccessingSecurityScopedResource()
-
-      tempURL = tempPath
+    let hasScopedAccess = zipURL.startAccessingSecurityScopedResource()
+    defer {
+      if hasScopedAccess { zipURL.stopAccessingSecurityScopedResource() }
     }
 
     // 读取ZIP内容（强制 UTF-8 解码，避免 macOS 打包中文文件名乱码）
     let archive: Archive
     do {
-      archive = try Archive(url: tempURL, accessMode: .read, pathEncoding: .utf8)
+      archive = try Archive(url: zipURL, accessMode: .read, pathEncoding: .utf8)
     } catch {
       throw "读取Zip文件异常"
     }
@@ -407,7 +388,7 @@ public extension FileManager {
 public extension FileManager {
   // AppGroup共享目录
   // 注意：AppGroup已变为Keyboard复制方案使用的中转站
-  // App内部使用位置在 Document 和 iCloud 下
+  // App内部使用位置在 Document 下
   static var shareURL: URL {
     FileManager.default.containerURL(
       forSecurityApplicationGroupIdentifier: HamsterConstants.appGroupName)!
@@ -456,6 +437,20 @@ public extension FileManager {
   // Sandbox下：userData目录下: installation.yaml文件路径
   static var sandboxInstallationYaml: URL {
     sandboxUserDataDirectory.appendingPathComponent("installation.yaml")
+  }
+
+  /// 将旧版同步配置中的云端目录迁移到本地，保留 installation_id 等其他字段。
+  static func migrateLegacyRimeSyncDirectory() throws {
+    let installation = sandboxInstallationYaml
+    guard let content = installation.getStringFromFile(),
+          let decoded = try? Yams.load(yaml: content),
+          var config = decoded as? [String: Any],
+          let syncPath = config["sync_dir"] as? String,
+          syncPath.contains("/Library/Mobile Documents/")
+    else { return }
+
+    config["sync_dir"] = sandboxUserDataDirectory.appendingPathComponent("sync", isDirectory: true).path
+    try Yams.dump(object: config).write(to: installation, atomically: true, encoding: .utf8)
   }
 
   /// Sandbox/SharedSupport/hamster.yaml 文件
@@ -626,63 +621,15 @@ public extension FileManager {
     try FileManager.incrementalCopy(src: sandboxUserDataDirectory, dst: appGroupUserDataDirectoryURL, filterRegex: filterRegex, filterMatchBreak: filterMatchBreak)
   }
 
-  /// 拷贝 Sandbox 下 SharedSupport 目录至 AppGroup 下 SharedSupport 目录
-  static func copySandboxSharedSupportDirectoryToAppleCloud(_ filterRegex: [String] = [], filterMatchBreak: Bool = true) throws {
-    Logger.statistics.info("rime copySandboxSharedSupportDirectoryToAppleCloud: fileRegex \(filterRegex)")
-    try FileManager.incrementalCopy(src: sandboxSharedSupportDirectory, dst: URL.iCloudSharedSupportURL, filterRegex: filterRegex, filterMatchBreak: filterMatchBreak)
-  }
-
-  /// 拷贝 Sandbox 下 UserData 目录至 AppGroup 下 UserData 目录
-  static func copySandboxUserDataDirectoryToAppleCloud(_ filterRegex: [String] = [], filterMatchBreak: Bool = true) throws {
-    Logger.statistics.info("rime copySandboxUserDataDirectoryToAppleCloud: filterRegex \(filterRegex)")
-    try FileManager.incrementalCopy(src: sandboxUserDataDirectory, dst: URL.iCloudUserDataURL, filterRegex: filterRegex, filterMatchBreak: filterMatchBreak)
-  }
-
-  /// 拷贝 iCloud 下 SharedSupport 目录至 Sandbox 下 SharedSupport 目录
-  static func copyAppleCloudSharedSupportDirectoryToSandbox(_ filterRegex: [String] = []) throws {
-    Logger.statistics.info("rime copyAppleCloudSharedSupportDirectoryToSandboxSharedSupportDirectory")
-    try FileManager.incrementalCopy(src: URL.iCloudSharedSupportURL, dst: sandboxSharedSupportDirectory, filterRegex: filterRegex)
-  }
-
-  /// 拷贝 iCloud 下 UserData 目录至 Sandbox 下 UserData 目录
-  static func copyAppleCloudUserDataDirectoryToSandbox(_ filterRegex: [String] = []) throws {
-    Logger.statistics.info("rime copyAppleCloudUserDataDirectoryToSandboxUserDirectory:")
-    try FileManager.incrementalCopy(src: URL.iCloudUserDataURL, dst: sandboxUserDataDirectory, filterRegex: filterRegex)
-  }
-
-  /// 拷贝 iCloud 下 SharedSupport 目录至 AppGroup 下 SharedSupport 目录
-  static func copyAppleCloudSharedSupportDirectoryToAppGroup(_ filterRegex: [String] = []) throws {
-    Logger.statistics.info("rime copyAppleCloudSharedSupportDirectoryToAppGroupSharedSupportDirectory")
-    try FileManager.incrementalCopy(src: URL.iCloudSharedSupportURL, dst: appGroupSharedSupportDirectoryURL, filterRegex: filterRegex)
-  }
-
-  /// 拷贝 iCloud 下 UserData 目录至 AppGroup 下 UserData 目录
-  static func copyAppleCloudUserDataDirectoryToAppGroup(_ filterRegex: [String] = []) throws {
-    Logger.statistics.info("rime copyAppleCloudUserDataDirectoryToAppGroupUserDirectory:")
-    try FileManager.incrementalCopy(src: URL.iCloudUserDataURL, dst: appGroupUserDataDirectoryURL, filterRegex: filterRegex)
-  }
-
-  /// 拷贝 AppGroup 下 SharedSupport 目录至 iCloud 下 SharedSupport 目录
-  static func copyAppGroupSharedSupportDirectoryToAppleCloud(_ filterRegex: [String] = [], filterMatchBreak: Bool = true) throws {
-    Logger.statistics.info("rime copyAppGroupSharedSupportDirectoryToAppleCloudSharedSupportDirectory")
-    try FileManager.incrementalCopy(src: appGroupSharedSupportDirectoryURL, dst: URL.iCloudSharedSupportURL, filterRegex: filterRegex, filterMatchBreak: filterMatchBreak)
-  }
-
-  /// 拷贝 AppGroup 下 UserData 目录至 iCloud 下 UserData 目录
-  static func copyAppGroupUserDirectoryToAppleCloud(_ filterRegex: [String] = [], filterMatchBreak: Bool = true) throws {
-    Logger.statistics.info("rime copyAppGroupUserDirectoryToAppleCloudUserDataDirectory:")
-    try FileManager.incrementalCopy(src: appGroupUserDataDirectoryURL, dst: URL.iCloudUserDataURL, filterRegex: filterRegex, filterMatchBreak: filterMatchBreak)
-  }
-
   /// 拷贝 AppGroup 下 SharedSupport 目录至 sandbox 下 SharedSupport 目录
   static func copyAppGroupSharedSupportDirectoryToSandbox(_ filterRegex: [String] = [], filterMatchBreak: Bool = true, override: Bool = true) throws {
-    Logger.statistics.info("rime copyAppGroupSharedSupportDirectoryToAppleCloudSharedSupportDirectory")
+    Logger.statistics.info("rime copyAppGroupSharedSupportDirectoryToSandbox")
     try FileManager.incrementalCopy(src: appGroupSharedSupportDirectoryURL, dst: sandboxSharedSupportDirectory, filterRegex: filterRegex, filterMatchBreak: filterMatchBreak, override: override)
   }
 
   /// 拷贝 AppGroup 下 UserData 目录至 sandbox 下 UserData 目录
   static func copyAppGroupUserDirectoryToSandbox(_ filterRegex: [String] = [], filterMatchBreak: Bool = true, override: Bool = true) throws {
-    Logger.statistics.info("rime copyAppGroupUserDirectoryToAppleCloudUserDataDirectory:")
+    Logger.statistics.info("rime copyAppGroupUserDirectoryToSandbox")
     try FileManager.incrementalCopy(src: appGroupUserDataDirectoryURL, dst: sandboxUserDataDirectory, filterRegex: filterRegex, filterMatchBreak: filterMatchBreak, override: override)
   }
 

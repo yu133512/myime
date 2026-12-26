@@ -1,0 +1,60 @@
+name: Android
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'android/**'
+      - '.gitmodules'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      BUILD_ABI: arm64-v8a,armeabi-v7a,x86_64
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Cache Gradle dependencies and wrapper
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-trime-gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle/*.toml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: ${{ runner.os }}-trime-gradle-
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0 cmake;4.1.2 ndk;30.0.16248370'
+      - name: Apply the librime Lua patch
+        shell: bash
+        run: |
+          lua_repo=app/src/main/jni/librime-lua-deps
+          test "$(git -C "$lua_repo" rev-parse --show-toplevel)" = "$PWD/$lua_repo"
+          git -C "$lua_repo" apply --check "$PWD/patches/lua.patch"
+          git -C "$lua_repo" apply "$PWD/patches/lua.patch"
+      - name: Run Android unit tests
+        run: ./gradlew :app:testDebugUnitTest
+      - name: Build debug APKs
+        run: ./gradlew :app:assembleDebug
+      - name: Upload debug APKs
+        uses: actions/upload-artifact@v7
+        with:
+          name: myime-android-debug
+          path: android/app/build/outputs/apk/debug/**/*.apk
+          if-no-files-found: error

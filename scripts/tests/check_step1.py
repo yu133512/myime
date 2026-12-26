@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Validate STEP-1 iOS project and workflow structure with the Python standard library."""
+
+from collections import deque
+from pathlib import Path
+import plistlib
+import re
+import sys
+from urllib.parse import urlsplit
+from xml.etree import ElementTree
+
+
+ROOT = Path(__file__).resolve().parents[2]
+IOS = ROOT / "ios"
+APP_ID = "app.myime.ios"
+KEYBOARD_ID = APP_ID + ".keyboard"
+ENTITLEMENTS = {"com.apple.security.application-groups": ["group.app.myime"]}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def load_plist(path):
+    return plistlib.loads(path.read_bytes())
+
+
+def openstep(text):
+    """Read the dictionary, array and string subset used by project.pbxproj."""
+    pattern = re.compile(
+        r'(?P<skip>\s+|//[^\n]*|/\*.*?\*/)|"(?P<quoted>(?:\\.|[^"\\])*)"|'
+        r'(?P<bare>[^\s"{}()=;,]+)|(?P<punct>[{}()=;,])', re.S
+    )
+    tokens = deque()
+    pos = 0
+    while pos < len(text):
+        match = pattern.match(text, pos)
+        require(match, f"Invalid pbxproj token at offset {pos}")
+        if match.lastgroup != "skip":
+            tokens.append((match.lastgroup, match[match.lastgroup]))
+        pos = match.end()
+    tokens.append(("eof", ""))
+
+    def expect(symbol):
+        require(tokens.popleft() == ("punct", symbol), f"pbxproj: expected {symbol!r}")
+
+    def read():
+        kind, value = tokens.popleft()
+        if kind in ("bare", "quoted"):
+            return value
+        if value == "{":
+            mapping = {}
+            while tokens[0] != ("punct", "}"):
+                key = read()
+                require(isinstance(key, str) and key not in mapping, f"pbxproj: invalid or duplicate key {key!r}")
+                expect("=")
+                mapping[key] = read()
+                expect(";")
+            expect("}")
+            return mapping
+        if value == "(":
+            items = []
+            while tokens[0] != ("punct", ")"):
+                items.append(read())
+                if tokens[0] == ("punct", ")"):
+                    break
+                expect(",")
+            expect(")")
+            return items
+        raise ValueError(f"pbxproj: unexpected token {value!r}")
+
+    result = read()
+    require(list(tokens) == [("eof", "")], "Trailing data in pbxproj")
+    return result
+
+
+def check_ios():
+    plists = {path: load_plist(path) for suffix in ("*.plist", "*.entitlements") for path in IOS.rglob(suffix)}
+    entitlement_files = {path.relative_to(IOS).as_posix() for path in plists if path.suffix == ".entitlements"}
+    expected = {
+        "Hamster": ("com.apple.product-type.application", APP_ID, {
+            "Debug": "Hamster/HamsterDebug.entitlements",
+            "Release": "Hamster/Hamster.entitlements",
+        }),
+        "HamsterKeyboard": ("com.apple.product-type.app-extension", KEYBOARD_ID, {
+            name: "HamsterKeyboard/HamsterKeyboard.entitlements" for name in ("Debug", "Release")
+        }),
+    }
+    require(entitlement_files == {file for _, _, configs in expected.values() for file in configs.values()},
+            "Unexpected entitlement files")
+    for file in entitlement_files:
+        require(plists[IOS / file] == ENTITLEMENTS, f"{file}: expected only the MyIME App Group")
+
+    project = openstep((IOS / "Hamster.xcodeproj/project.pbxproj").read_text(encoding="utf-8"))
+    objects = project["objects"]
+    target_ids = objects[project["rootObject"]]["targets"]
+    targets = {objects[target_id]["name"]: objects[target_id] for target_id in target_ids}
+    require(set(targets) == set(expected), "Unexpected Xcode project targets")
+    for name, (product_type, bundle_id, entitlement_paths) in expected.items():
+        target = targets[name]
+        require(target["productType"] == product_type, f"{name}: unexpected product type")
+        configs = [objects[key] for key in objects[target["buildConfigurationList"]]["buildConfigurations"]]
+        require({config["name"] for config in configs} == set(entitlement_paths), f"{name}: unexpected configurations")
+        for config in configs:
+            settings = config["buildSettings"]
+            label = f"{name}/{config['name']}"
+            require(settings["PRODUCT_BUNDLE_IDENTIFIER"] == bundle_id, f"{label}: invalid bundle id")
+            require(settings["CODE_SIGN_ENTITLEMENTS"] == entitlement_paths[config["name"]],
+                    f"{label}: invalid entitlements path")
+            require(settings["INFOPLIST_FILE"] == f"{name}/Info.plist", f"{label}: invalid Info.plist path")
+            require(tuple(map(int, settings["IPHONEOS_DEPLOYMENT_TARGET"].split("."))) <= (17, 0),
+                    f"{label}: iOS 17.0 is below the deployment target")
+
+    app_info = plists[IOS / "Hamster/Info.plist"]
+    urls = app_info["CFBundleURLTypes"]
+    require(len(urls) == 1, "Expected one application URL type")
+    require(urls[0]["CFBundleURLName"] == APP_ID and urls[0]["CFBundleURLSchemes"] == ["myime"],
+            "Invalid CFBundleURLName or CFBundleURLSchemes")
+    attrs = plists[IOS / "HamsterKeyboard/Info.plist"]["NSExtension"]["NSExtensionAttributes"]
+    require(attrs.get("RequestsOpenAccess") is True, "Keyboard RequestsOpenAccess must be true")
+
+    constants = IOS / "Packages/HamsterKit/Sources/Constants/HamsterConstants.swift"
+    values = dict(re.findall(r'^\s+public static let (\w+) = "([^"]+)"$', constants.read_text(encoding="utf-8"), re.M))
+    require(values["keyboardBundleID"] == KEYBOARD_ID, "Wrong Swift keyboard bundle ID")
+    require(values["appGroupName"] == ENTITLEMENTS["com.apple.security.application-groups"][0],
+            "Wrong Swift App Group")
+    require(values["appURL"] == "myime://app.myime.ios", "Wrong Swift appURL")
+    url = urlsplit(values["appURL"])
+    require(url.scheme in urls[0]["CFBundleURLSchemes"] and url.hostname == urls[0]["CFBundleURLName"],
+            "Swift appURL and Info.plist disagree")
+    toolbar = IOS / "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift"
+    require('HamsterConstants.appURL' in toolbar.read_text(encoding="utf-8"), "Toolbar must reuse appURL")
+
+    obsolete = re.compile(
+        r"cloudkit|\bCKContainer\b|forUbiquityContainerIdentifier|NSUbiquitousContainers|"
+        r"aps-environment|com\.apple\.developer\.(?:icloud|ubiquity)|"
+        r"dev[.~]fuxiao[.~]app[.~]hamster|hamster://", re.I
+    )
+    for path in IOS.rglob("*"):
+        if path.suffix in {".swift", ".yaml", ".yml", ".pbxproj", ".strings", ".xcscheme", ".sh"}:
+            content = path.read_text(encoding="utf-8-sig")
+        elif path in plists:
+            content = repr(plists[path])
+        else:
+            continue
+        match = obsolete.search(content)
+        require(not match, f"{path.relative_to(ROOT)} contains a removed identifier: {match and match[0]}")
+        require(path == constants or "myime://" not in content,
+                f"{path.relative_to(ROOT)}: reference HamsterConstants.appURL for Swift links")
+    for scheme in (IOS / "Hamster.xcodeproj/xcshareddata/xcschemes").glob("*.xcscheme"):
+        ElementTree.parse(scheme)
+    print(f"iOS project, targets, URL routes and {len(plists)} plists/entitlements are valid")
+
+
+def workflow_yaml(path):
+    """Read the block mappings, sequences and literal strings used by these workflows."""
+    lines = deque()
+    key_value = re.compile(r"([\w-]+):(?: +(.*)|$)")
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.lstrip(" ")
+        if not stripped or stripped.startswith("#"):
+            continue
+        index = len(line) - len(stripped)
+        require(not stripped.startswith("\t"), f"{path.name}: tab indentation")
+        lines.append((index, stripped))
+
+    def read_block(indent):
+        if lines[0][1].startswith("- "):
+            sequence = []
+            while lines and lines[0][0] == indent and lines[0][1].startswith("- "):
+                value = lines.popleft()[1][2:]
+                if key_value.fullmatch(value):
+                    lines.appendleft((indent + 2, value))
+                    sequence.append(read_block(indent + 2))
+                else:
+                    sequence.append(scalar(value, indent))
+            return sequence
+        mapping = {}
+        while lines and lines[0][0] == indent:
+            match = key_value.fullmatch(lines.popleft()[1])
+            require(match, f"{path.name}: invalid mapping")
+            key, value = match.groups()
+            require(key not in mapping, f"{path.name}: duplicate key {key}")
+            mapping[key] = scalar(value, indent)
+        return mapping
+
+    def scalar(value, indent):
+        if value is None:
+            return read_block(lines[0][0]) if lines and lines[0][0] > indent else None
+        if value == "|":
+            block = []
+            while lines and lines[0][0] > indent:
+                block.append(lines.popleft())
+            require(block, f"{path.name}: empty literal block")
+            base = min(spaces for spaces, _ in block)
+            return "\n".join(" " * (spaces - base) + line for spaces, line in block)
+        if value.startswith(("'", '"')):
+            require(value.endswith(value[0]) and len(value) > 1, f"{path.name}: unterminated quoted scalar")
+            return value[1:-1]
+        return value
+
+    require(lines and lines[0][0] == 0, f"{path.name}: missing top-level mapping")
+    result = read_block(0)
+    require(not lines, f"{path.name}: unexpected indentation")
+    return result
+
+
+def check_workflow(platform, paths, runners):
+    path = ROOT / f".github/workflows/{platform}.yml"
+    workflow = workflow_yaml(path)
+    require(workflow["permissions"] == {"contents": "read"}, f"{path.name}: unexpected permissions")
+    trigger = workflow["on"]
+    require(set(trigger) == {"push", "workflow_dispatch"} and trigger["workflow_dispatch"] is None,
+            f"{path.name}: expected push and workflow_dispatch")
+    require(trigger["push"] == {"branches": ["main"], "paths": [*paths, path.relative_to(ROOT).as_posix()]},
+            f"{path.name}: unexpected push filters")
+    jobs = workflow["jobs"]
+    require(set(jobs) == set(runners), f"{path.name}: unexpected job names")
+    for name, runner in runners.items():
+        job = jobs[name]
+        require(job["runs-on"] == runner and "needs" not in job, f"{path.name}/{name}: incorrect runner or dependency")
+        steps = job["steps"]
+        require(len(steps) >= 2 and steps[0]["uses"] == "actions/checkout@v7",
+                f"{path.name}/{name}: expected checkout first")
+        for step in steps:
+            require(("run" in step) != ("uses" in step), f"{path.name}/{name}: step needs exactly one of uses or run")
+            require("continue-on-error" not in job and "continue-on-error" not in step,
+                    f"{path.name}/{name}: failure must propagate")
+    print(f"Workflow structure valid: {path.relative_to(ROOT)}")
+    return jobs
+
+
+def main():
+    try:
+        check_ios()
+        ios = check_workflow("ios", ["ios/**", "scripts/**"], {"build": "macos-15", "test": "macos-15"})
+        require("HamsterKit" in ios["test"]["strategy"]["matrix"]["package"], "iOS test job must include HamsterKit")
+        require(all("submodules" not in job["steps"][0]["with"] for job in ios.values()),
+                "iOS job should not check out submodules")
+        android = check_workflow("android", ["android/**", ".gitmodules"], {"build": "ubuntu-24.04"})["build"]
+        require(android["steps"][0]["with"]["submodules"] == "recursive", "Android needs recursive submodules")
+    except (ValueError, OSError, KeyError, IndexError) as error:
+        print(f"STEP-1 static check failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

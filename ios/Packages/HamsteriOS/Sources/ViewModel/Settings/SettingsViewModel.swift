@@ -34,16 +34,6 @@ public class SettingsViewModel: ObservableObject {
     }
   }
 
-  public var enableAppleCloud: Bool {
-    get {
-      HamsterAppDependencyContainer.shared.configuration.general?.enableAppleCloud ?? false
-    }
-    set {
-      HamsterAppDependencyContainer.shared.configuration.general?.enableAppleCloud = newValue
-      HamsterAppDependencyContainer.shared.applicationConfiguration.general?.enableAppleCloud = newValue
-    }
-  }
-
   var tableReloadSubject = PassthroughSubject<Bool, Never>()
   var tableReloadPublished: AnyPublisher<Bool, Never> {
     tableReloadSubject.eraseToAnyPublisher()
@@ -157,15 +147,6 @@ public class SettingsViewModel: ObservableObject {
         ),
       ]),
       SettingSectionModel(title: "同步与备份", items: [
-        .init(
-          icon: UIImage(systemName: "externaldrive.badge.icloud")!,
-          text: "iCloud同步",
-          accessoryType: .disclosureIndicator,
-          navigationLinkLabel: { [unowned self] in enableAppleCloud ? "启用" : "禁用" },
-          navigationAction: { [unowned self] in
-            self.mainViewModel.subViewSubject.send(.iCloud)
-          }
-        ),
         .init(
           icon: UIImage(systemName: "externaldrive.badge.timemachine")!,
           text: "软件备份",

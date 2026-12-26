@@ -1,83 +1,71 @@
 #!/usr/bin/env bash
-# encoding: utf-8
-set -e
+set -euo pipefail
 
-# 输入方案构建脚本（无 GPL/LGPL 依赖）：
-# 1. 从 librime 依赖包提取 OpenCC 简繁转换词典（Apache-2.0）
-# 2. 拉取独立编写的基础共享配置 rime-base-shared-support（MIT）
-# 3. 连同 hamster.yaml 一起打包生成 Resources/SharedSupport/SharedSupport.zip
-# 4. 下载预置方案包 wanxiang-mini.zip（CC BY 4.0）至 Resources/SharedSupport/
+# 从固定来源构建共享配置和预置方案。no_download 使用已下载的相同输入。
+cd "${CI_PRIMARY_REPOSITORY_PATH:-$(dirname "$0")}"
+mkdir -p .deps Resources/SharedSupport
 
-if [[ -z "${CI_PRIMARY_REPOSITORY_PATH}" ]]; then
-  CI_PRIMARY_REPOSITORY_PATH="$PWD"
-fi
+rime_archive=rime-deps-1.18.0-macOS-universal.tar.bz2
+rime_sha256=e71a6ced95c03b3018afae8dfca5b6c78b6c484ff872c0e3750e21d5e423a25b
+wanxiang_archive=wanxiang-mini.zip
+wanxiang_sha256=8cc95e4e52cd9bd0665e60943424c3f9c24b875ea67bf6ceb919a0bcf2e12212
+shared_commit=e1d048b9b27c47318011c55421baea4e155afabca04ca3dcfe7d2d1eebe9da0e
+shared_repo=.deps/rime-base-shared-support
 
-# 下文 .deps 等相对路径都以仓库根目录为基准。
-cd "${CI_PRIMARY_REPOSITORY_PATH}"
+staging=$(mktemp -d "$PWD/.deps/schema.XXXXXXXX")
+trap 'rm -rf "$staging"' EXIT
 
-# 下载 librime 依赖包（仅用于提取 share/opencc 词典）
-rime_version=1.18.0
-rime_deps_archive="rime-deps-${rime_version}-macOS-universal.tar.bz2"
-rime_deps_download_url="https://github.com/rime/librime/releases/download/${rime_version}/${rime_deps_archive}"
+verify_sha256() {
+  local file=$1
+  local expected=$2
+  [[ -f "$file" ]] || { echo "Missing input: $file" >&2; return 1; }
+  printf '%s  %s\n' "$expected" "$file" | shasum -a 256 -c -
+}
 
-if [ -z "${no_download}" ]; then
-  rm -rf .deps && mkdir -p .deps && (
-    cd .deps
-    curl -fL --retry 3 -o "${rime_deps_archive}" "${rime_deps_download_url}"
-    tar --bzip2 -xf "${rime_deps_archive}"
-  )
-else
-  mkdir -p .deps
-  if [ ! -d ".deps/share/opencc" ]; then
-    if [ ! -f ".deps/${rime_deps_archive}" ]; then
-      echo "no_download is set, but .deps/share/opencc and .deps/${rime_deps_archive} do not exist." >&2
-      exit 1
-    fi
-    (
-      cd .deps
-      tar --bzip2 -xf "${rime_deps_archive}"
-    )
+fetch_verified() {
+  local name=$1
+  local url=$2
+  local digest=$3
+  if [[ -z "${no_download:-}" ]]; then
+    curl --fail --location --retry 3 --output "$staging/$name" "$url"
+    verify_sha256 "$staging/$name" "$digest"
+    mv -f "$staging/$name" ".deps/$name"
+  else
+    verify_sha256 ".deps/$name" "$digest"
+  fi
+}
+
+fetch_verified "$rime_archive" \
+  "https://github.com/rime/librime/releases/download/1.18.0/$rime_archive" "$rime_sha256"
+fetch_verified "$wanxiang_archive" \
+  "https://github.com/imfuxiao/wanxiang-mini/releases/download/0.2.0/$wanxiang_archive" "$wanxiang_sha256"
+
+if [[ -z "${no_download:-}" ]]; then
+  if [[ ! -d "$shared_repo/.git" ]]; then
+    # 由远端协商 Git 对象格式，避免用默认 SHA-1 仓库拉取 SHA-256 对象。
+    git clone --no-checkout https://github.com/imfuxiao/rime-base-shared-support.git "$shared_repo"
+  fi
+  if ! git -C "$shared_repo" cat-file -e "${shared_commit}^{commit}" 2>/dev/null; then
+    git -C "$shared_repo" fetch --no-tags origin "$shared_commit"
   fi
 fi
-
-OUTPUT="${CI_PRIMARY_REPOSITORY_PATH}/.tmp"
-DST_PATH="${OUTPUT}/SharedSupport"
-rm -rf .plum "${OUTPUT}"
-mkdir -p "${DST_PATH}/opencc"
-cp -r .deps/share/opencc "${DST_PATH}"
-
-# 拉取基础共享配置（default.yaml / key_bindings.yaml / punctuation.yaml / symbols.yaml）
-shared_support_cache_dir=".deps/rime-base-shared-support"
-if [ -z "${no_download}" ]; then
-  rm -rf "${shared_support_cache_dir}"
-  git clone --depth 1 https://github.com/imfuxiao/rime-base-shared-support.git "${shared_support_cache_dir}"
-elif [ ! -d "${shared_support_cache_dir}" ]; then
-  echo "no_download is set, but ${shared_support_cache_dir} does not exist." >&2
+if [[ ! -d "$shared_repo/.git" ]] ||
+   ! resolved=$(git -C "$shared_repo" rev-parse --verify "${shared_commit}^{commit}") ||
+   [[ "$resolved" != "$shared_commit" ]]; then
+  echo "Required rime-base-shared-support commit is unavailable: $shared_commit" >&2
   exit 1
 fi
-cp "${shared_support_cache_dir}"/*.yaml "${DST_PATH}/"
 
-# 生成 SharedSupport.zip（包含 opencc、基础共享配置与 hamster.yaml）
-mkdir -p "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport"
+mkdir -p "$staging/rime-deps" "$staging/SharedSupport"
+tar -xjf ".deps/$rime_archive" -C "$staging/rime-deps"
+cp -R "$staging/rime-deps/share/opencc" "$staging/SharedSupport/"
+git -C "$shared_repo" archive "$resolved" default.yaml key_bindings.yaml punctuation.yaml symbols.yaml |
+  tar -xf - -C "$staging/SharedSupport"
+cp Resources/SharedSupport/hamster.yaml "$staging/SharedSupport/"
 (
-  cp "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/hamster.yaml" "${DST_PATH}"
-  cd "${DST_PATH}/"
-  zip -r SharedSupport.zip ./*
-) && cp "${DST_PATH}/SharedSupport.zip" "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/"
-
-# 内置方案：从 Release 直接下载预置方案包 wanxiang-mini（CC BY 4.0）
-input_scheme_name=wanxiang-mini
-input_scheme_release_url="https://github.com/imfuxiao/${input_scheme_name}/releases/latest/download/${input_scheme_name}.zip"
-input_scheme_cache_zip=".deps/${input_scheme_name}.zip"
-
-if [ -z "${no_download}" ]; then
-  rm -f "${input_scheme_cache_zip}"
-  curl -fL --retry 3 -o "${input_scheme_cache_zip}" "${input_scheme_release_url}"
-elif [ ! -f "${input_scheme_cache_zip}" ]; then
-  echo "no_download is set, but ${input_scheme_cache_zip} does not exist." >&2
-  exit 1
-fi
-cp "${input_scheme_cache_zip}" "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/${input_scheme_name}.zip"
-
+  cd "$staging/SharedSupport"
+  zip -qr ../SharedSupport.zip ./*
+)
+mv -f "$staging/SharedSupport.zip" Resources/SharedSupport/SharedSupport.zip
+cp ".deps/$wanxiang_archive" Resources/SharedSupport/"$wanxiang_archive"
 echo "Input schema build completed."
-ls -la "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/"

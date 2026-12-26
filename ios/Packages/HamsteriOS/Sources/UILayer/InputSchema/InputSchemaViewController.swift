@@ -13,7 +13,6 @@ import UIKit
 class InputSchemaViewController: NibLessViewController {
   private let inputSchemaViewModel: InputSchemaViewModel
   private let documentPickerViewController: UIDocumentPickerViewController
-  private lazy var cloudInputSchemaViewController: CloudInputSchemaViewController = .init(inputSchemaViewModel: inputSchemaViewModel)
   private lazy var remoteInputSchemaViewController: RemoteResourceListViewController = .init(
     kind: .inputSchema,
     inputSchemaViewModel: inputSchemaViewModel
@@ -46,17 +45,7 @@ class InputSchemaViewController: NibLessViewController {
         case .documentPicker: self.presentDocumentPicker()
         case .remoteInputSchema: self.presentRemoteInputSchema()
         case .remoteGrammarModel: self.presentRemoteGrammarModel()
-        case .downloadCloudInputSchema: self.presentCloudInputSchema()
-        default: return
         }
-      }
-      .store(in: &subscriptions)
-
-    // 异常订阅
-    inputSchemaViewModel.errorMessagePublisher
-      .receive(on: DispatchQueue.main)
-      .sink { [unowned self] in
-        presentError(error: $0)
       }
       .store(in: &subscriptions)
   }
@@ -74,11 +63,6 @@ class InputSchemaViewController: NibLessViewController {
   /// 远程语法模型下载（万象语法模型 / 自定义链接）
   func presentRemoteGrammarModel() {
     navigationController?.pushViewController(remoteGrammarModelViewController, animated: true)
-  }
-
-  /// 云存储输入方案下载
-  func presentCloudInputSchema() {
-    navigationController?.pushViewController(cloudInputSchemaViewController, animated: true)
   }
 }
 
@@ -103,7 +87,7 @@ extension InputSchemaViewController: UIDocumentPickerDelegate {
       return
     }
     Task {
-      await self.inputSchemaViewModel.importZipFile(fileURL: urls[0])
+      await self.inputSchemaViewModel.importZipFile(fileURL: urls[0], removeSource: true)
     }
   }
 }

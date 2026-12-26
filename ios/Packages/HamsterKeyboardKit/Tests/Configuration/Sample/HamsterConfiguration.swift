@@ -13,8 +13,7 @@ extension HamsterConfiguration {
   /// 用于测试的模拟数据
   static let preview = HamsterConfiguration(
     general: GeneralConfiguration(
-      enableAppleCloud: true,
-      regexOnCopyFile: ["^.text|.yaml$"]),
+      textEditorLineWrappingEnabled: true),
     toolbar: KeyboardToolbarConfiguration(
       enableToolbar: true,
       heightOfToolbar: 65,
