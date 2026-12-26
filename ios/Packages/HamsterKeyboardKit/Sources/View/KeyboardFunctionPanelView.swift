@@ -4,6 +4,7 @@ struct KeyboardFunctionPanelItem: Equatable {
   enum Action: Equatable {
     case settings
     case clipboard
+    case voice
     case switchLayout(KeyboardType)
     case toggleTraditional
   }
@@ -22,6 +23,7 @@ struct KeyboardFunctionPanelItem: Equatable {
       .init(action: .toggleTraditional, title: "简繁切换", symbol: "character",
             detail: isTraditional ? "繁" : "简"),
       .init(action: .clipboard, title: "剪贴板", symbol: "doc.on.clipboard"),
+      .init(action: .voice, title: "语音", symbol: "mic.fill"),
     ]
   }
 }
@@ -52,7 +54,7 @@ final class KeyboardFunctionPanelView: UIView {
     grid.translatesAutoresizingMaskIntoConstraints = false
     addSubview(grid)
 
-    let columns = 4
+    let columns = 5
     for start in stride(from: 0, to: items.count, by: columns) {
       let row = UIStackView()
       row.spacing = 6

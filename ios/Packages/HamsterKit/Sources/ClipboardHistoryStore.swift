@@ -106,7 +106,7 @@ public final class ClipboardHistoryStore {
       var metadata = try readMetadata(in: directory)
       update(&metadata.settings)
       try write(metadata, to: metadataURL(in: directory))
-      defer { _ = notify_post(Self.settingsDidChangeNotification) }
+      defer { DarwinNotification.post(Self.settingsDidChangeNotification) }
       _ = try editEntries(in: directory, settings: metadata.settings) { _, _ in }
     }
   }

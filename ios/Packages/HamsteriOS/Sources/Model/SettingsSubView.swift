@@ -22,6 +22,7 @@ public enum SettingsSubView: String {
   case keyboardSettings
 
   case clipboard
+  case voice
   
   /// 键盘配色页面
   case colorSchema

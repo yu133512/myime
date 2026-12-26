@@ -17,13 +17,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UISceneDelegate {
 
     if window == nil {
       let window = UIWindow(windowScene: windowScene)
-      window.rootViewController = HamsterAppDependencyContainer.shared.makeRootController()
+      let root = HamsterAppDependencyContainer.shared.makeRootController()
+      root.voicePageFactory = { VoiceViewController() }
+      window.rootViewController = root
       self.window = window
       window.makeKeyAndVisible()
     }
 
     /// 外部导入 zip 文件
     if let url = connectionOptions.urlContexts.first?.url {
+      if openVoiceURL(url) { return }
       if url.pathExtension.lowercased() == "zip" {
         Task {
           HamsterAppDependencyContainer.shared.mainViewModel.navigationToInputSchema()
@@ -35,7 +38,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UISceneDelegate {
       // url.query(): 获取 `URL` 查询参数
       // url.lastPathComponent 获取 `URL` 中 `/a/b` 中最后一个 b
       let components = url.lastPathComponent
-      if let subView = SettingsSubView(rawValue: components) {
+      if let subView = SettingsSubView(rawValue: components), subView != .voice {
         HamsterAppDependencyContainer.shared.mainViewModel.navigation(subView)
       }
     }
@@ -56,13 +59,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UISceneDelegate {
 
     if window == nil {
       let window = UIWindow(windowScene: windowScene)
-      window.rootViewController = HamsterAppDependencyContainer.shared.makeRootController()
+      let root = HamsterAppDependencyContainer.shared.makeRootController()
+      root.voicePageFactory = { VoiceViewController() }
+      window.rootViewController = root
       self.window = window
       window.makeKeyAndVisible()
     }
 
     /// 外部导入 zip 文件
     if let url = URLContexts.first?.url {
+      if openVoiceURL(url) { return }
       if url.pathExtension.lowercased() == "zip" {
         Task {
           HamsterAppDependencyContainer.shared.mainViewModel.navigationToInputSchema()
@@ -74,7 +80,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UISceneDelegate {
       // url.query(): 获取 `URL` 查询参数
       // url.lastPathComponent 获取 `URL` 中 `/a/b` 中最后一个 b
       let components = url.lastPathComponent
-      if let subView = SettingsSubView(rawValue: components) {
+      if let subView = SettingsSubView(rawValue: components), subView != .voice {
         HamsterAppDependencyContainer.shared.mainViewModel.navigation(subView)
       }
     }
@@ -93,6 +99,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UISceneDelegate {
       HamsterAppDependencyContainer.shared.mainViewModel.navigationToRIME()
       HamsterAppDependencyContainer.shared.mainViewModel.execShortcutCommand(shortItemType)
     }
+  }
+
+  private func openVoiceURL(_ url: URL) -> Bool {
+    guard url.absoluteString == VoiceTransferStore.route,
+          let root = window?.rootViewController as? MainViewController else { return false }
+    root.showVoicePage(fromKeyboard: true)
+    return true
   }
 
   func sceneDidDisconnect(_ scene: UIScene) {

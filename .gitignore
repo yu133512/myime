@@ -1,0 +1,5 @@
+# Generated iOS offline voice dependencies
+/ios/Frameworks/*.xcframework/
+/ios/Packages/VoiceKit/Artifacts/
+/ios/Packages/VoiceKit/Sources/Model/
+/ios/Packages/VoiceKit/Tests/test_wavs/

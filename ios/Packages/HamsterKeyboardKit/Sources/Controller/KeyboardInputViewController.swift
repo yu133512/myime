@@ -7,8 +7,9 @@
 //
 
 import Combine
-import Darwin
+import Foundation
 import HamsterKit
+import ObjectiveC
 import OSLog
 import UIKit
 
@@ -35,6 +36,12 @@ import UIKit
  您可能会注意到，KeyboardKit 自己的视图使用初始化器参数而非环境对象。这是有意为之，以便更好地传达每个视图的依赖关系。
  */
 open class KeyboardInputViewController: UIInputViewController, KeyboardController {
+  private lazy var voiceStore = VoiceTransferStore()
+  private var voiceNotification: AnyCancellable?
+  private var voiceVisible = false
+  private var voiceHostIsActive = true
+  private weak var voiceMessage: UILabel?
+
   private let clipboardStore = ClipboardHistoryStore()
   private lazy var clipboardBootTime = ClipboardChangeCursor.currentBootTime()
   private var clipboardPolling: AnyCancellable?
@@ -47,6 +54,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
 
   override open func viewDidLoad() {
     super.viewDidLoad()
+    observeVoiceHostLifecycle()
     // setupInitialWidth()
     // setupLocaleObservation()
     // setupNextKeyboardBehavior()
@@ -81,12 +89,17 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
 
   override open func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    voiceHostIsActive = true
     startClipboardCapture()
+    startVoiceDelivery()
 //    viewWillHandleDictationResult()
   }
 
   override open func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
+    voiceVisible = false
+    voiceNotification = nil
+    voiceMessage?.removeFromSuperview()
     clipboardPolling = nil
     clipboardChanges = nil
     clipboardSettingsChanges = nil
@@ -118,11 +131,90 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
 //    setupRIME()
 //  }
 
+  private func observeVoiceHostLifecycle() {
+    let center = NotificationCenter.default
+    Publishers.Merge3(
+      center.publisher(for: .NSExtensionHostDidEnterBackground),
+      center.publisher(for: .NSExtensionHostWillResignActive),
+      center.publisher(for: .NSExtensionHostDidBecomeActive)
+    )
+    .receive(on: DispatchQueue.main)
+    .sink { [weak self] notification in
+      guard let self else { return }
+      self.voiceHostIsActive = notification.name == .NSExtensionHostDidBecomeActive
+      if self.voiceHostIsActive && self.voiceVisible {
+        self.insertVoiceResult()
+      }
+    }
+    .store(in: &cancellables)
+  }
+
+  private func startVoiceDelivery() {
+    voiceVisible = true
+    guard hasFullAccess else { return }
+    voiceNotification = DarwinNotification.observe(VoiceTransferStore.resultNotification) { [weak self] in
+      self?.insertVoiceResult()
+    }
+    insertVoiceResult()
+  }
+
+  private func insertVoiceResult() {
+    guard voiceVisible, viewIfLoaded?.window != nil,
+          let text = try? KeyboardVoiceTransfer.take(
+            hasFullAccess: hasFullAccess, isSecure: textDocumentProxy.isSecureTextEntry == true,
+            isHostActive: voiceHostIsActive, result: { try voiceStore.takeResult() }
+          ) else { return }
+    if !rimeContext.userInputKey.isEmpty { resetInputEngine() }
+    textDocumentProxy.insertText(text)
+  }
+
+  private func beginVoiceInput() {
+    do {
+      let started = try KeyboardVoiceTransfer.begin(
+        hasFullAccess: hasFullAccess,
+        beforeRequest: { if !rimeContext.userInputKey.isEmpty { resetInputEngine() } },
+        request: { _ = try voiceStore.begin() }
+      )
+      if started {
+        keyboardActionHandler.handle(.release, on: KeyboardToolbarView.openVoiceAction)
+      } else {
+        showVoiceMessage("请在系统设置的键盘页面开启“允许完全访问”，再使用语音输入。")
+      }
+    } catch {
+      showVoiceMessage("暂时无法打开语音输入，请重试。")
+    }
+  }
+
+  private func showVoiceMessage(_ message: String) {
+    voiceMessage?.removeFromSuperview()
+    let label = UILabel()
+    label.translatesAutoresizingMaskIntoConstraints = false
+    label.backgroundColor = .secondarySystemBackground
+    label.textColor = .label
+    label.textAlignment = .center
+    label.font = .preferredFont(forTextStyle: .footnote)
+    label.adjustsFontForContentSizeCategory = true
+    label.numberOfLines = 0
+    label.layer.cornerRadius = 10
+    label.layer.masksToBounds = true
+    label.text = message
+    view.addSubview(label)
+    voiceMessage = label
+    NSLayoutConstraint.activate([
+      label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+      label.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+      label.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+      label.heightAnchor.constraint(greaterThanOrEqualToConstant: 54),
+    ])
+    UIAccessibility.post(notification: .announcement, argument: message)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak label] in label?.removeFromSuperview() }
+  }
+
   private func startClipboardCapture() {
     clipboardLastChange = nil
     clipboardRecordingEnabled = nil
     let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-      Task { @MainActor [weak self] in self?.captureClipboardChange() }
+      Task { @MainActor [weak self] in self?.captureClipboardChange(recheckDisabled: true) }
     }
     RunLoop.main.add(timer, forMode: .common)
     clipboardPolling = AnyCancellable { timer.invalidate() }
@@ -130,33 +222,27 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
       .receive(on: DispatchQueue.main)
       .sink { [weak self] _ in self?.captureClipboardChange() }
 
-    var token: Int32 = 0
-    let status = notify_register_dispatch(ClipboardHistoryStore.settingsDidChangeNotification, &token, .main) { [weak self] _ in
-      Task { @MainActor [weak self] in
-        guard let self, self.clipboardPolling != nil else { return }
-        self.clipboardLastChange = nil
-        self.clipboardRecordingEnabled = nil
-        self.captureClipboardChange()
-        self.view.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.refreshClipboardPanel() }
-      }
-    }
-    if status == 0 {
-      let settingsToken = token
-      clipboardSettingsChanges = AnyCancellable { _ = notify_cancel(settingsToken) }
+    clipboardSettingsChanges = DarwinNotification.observe(ClipboardHistoryStore.settingsDidChangeNotification) { [weak self] in
+      guard let self, self.clipboardPolling != nil else { return }
+      self.clipboardLastChange = nil
+      self.clipboardRecordingEnabled = nil
+      self.captureClipboardChange()
+      self.view.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.refreshClipboardPanel() }
     }
     captureClipboardChange()
   }
 
-  private func captureClipboardChange() {
+  private func captureClipboardChange(recheckDisabled: Bool = false) {
     guard clipboardPolling != nil, viewIfLoaded?.window != nil,
           hasFullAccess, textDocumentProxy.isSecureTextEntry != true
     else { return }
 
-    // A settings notification or the next appearance invalidates this cache.
-    if clipboardSettingsChanges != nil, clipboardRecordingEnabled == false { return }
+    // CF registration has no status. Poll settings while disabled in case
+    // a notification was missed, without reading the pasteboard contents.
+    if clipboardRecordingEnabled == false, !recheckDisabled { return }
 
     var observed: ClipboardChangeCursor?
-    if clipboardLastChange != nil || clipboardSettingsChanges == nil {
+    if clipboardRecordingEnabled != false, clipboardLastChange != nil || clipboardSettingsChanges == nil {
       let current = ClipboardChangeCursor(count: UIPasteboard.general.changeCount, bootTime: clipboardBootTime)
       guard !current.isSameChange(as: clipboardLastChange) else { return }
       observed = current
@@ -219,6 +305,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     )
 
     // 设置键盘的View
+    keyboardRootView.onVoice = { [weak self] in self?.beginVoiceInput() }
     keyboardRootView.makeClipboardPanel = { [weak self] onReturn in
       guard let self, self.textDocumentProxy.isSecureTextEntry != true else { return nil }
       return KeyboardClipboardPanel(

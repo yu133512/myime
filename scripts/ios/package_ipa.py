@@ -15,6 +15,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 APP_ID = "app.myime.ios"
 KEYBOARD_ID = "app.myime.ios.keyboard"
+VOICE_RESOURCE_SIZES = {"model.int8.onnx": (25_000_000, 28_000_000), "tokens.txt": (10_000, 18_000)}
 ENTITLEMENTS = {"com.apple.security.application-groups": ["group.app.myime"]}
 
 
@@ -76,12 +77,53 @@ def validate_bundle(info, binary, expected_id):
         raise ValueError(f"{binary}: signed entitlements must contain only the MyIME App Group")
 
 
-def validate_zip(ipa, staging, app, binaries):
+def validate_voice_binaries(app, keyboard, keyboard_binary):
+    forbidden_frameworks = {"sherpaonnxc.framework", "onnxruntime.framework"}
+    if any(path.name.casefold() in forbidden_frameworks for path in app.rglob("*.framework")):
+        raise ValueError("Static speech frameworks must only be linked")
+    symbols = subprocess.check_output(("xcrun", "nm", "-a", keyboard_binary))
+    executable = keyboard_binary.read_bytes()
+    if any(marker in symbols or marker in executable for marker in (b"SherpaOnnx", b"OrtGetApiBase")):
+        raise ValueError(f"{keyboard}: speech engine symbols in keyboard executable")
+
+
+def validate_voice_resources(archive, app_prefix, keyboard_prefix):
+    model_files = {}
+    for entry in archive.infolist():
+        if not entry.filename.startswith(app_prefix) or entry.is_dir():
+            continue
+        parts = Path(entry.filename).parts
+        name = parts[-1].casefold()
+        if "test_wavs" in parts or name == "bbpe.model":
+            raise ValueError(f"Unexpected speech test or vocabulary asset: {entry.filename}")
+        if entry.filename.startswith(keyboard_prefix):
+            if name in VOICE_RESOURCE_SIZES or name.endswith((".onnx", ".ort")) or "VoiceKit_VoiceKit.bundle" in parts:
+                raise ValueError(f"Speech model in keyboard extension: {entry.filename}")
+        elif name in VOICE_RESOURCE_SIZES:
+            low, high = VOICE_RESOURCE_SIZES[name]
+            expected = app_prefix + "VoiceKit_VoiceKit.bundle/Model/" + name
+            if entry.filename != expected or name in model_files or not low <= entry.file_size <= high:
+                raise ValueError(f"Unexpected speech model resource location or size: {entry.filename}")
+            model_files[name] = entry.filename
+    if model_files.keys() != VOICE_RESOURCE_SIZES.keys():
+        raise ValueError("Main app is missing offline speech model resources")
+
+
+def validate_zip(ipa, staging, app, keyboard, binaries):
     with zipfile.ZipFile(ipa) as archive:
         bad_entry = archive.testzip()
         if bad_entry:
             raise ValueError(f"{ipa}: corrupt ZIP entry: {bad_entry}")
-        shared_support = app.relative_to(staging).as_posix() + "/SharedSupport/"
+        app_prefix = app.relative_to(staging).as_posix() + "/"
+        keyboard_prefix = keyboard.relative_to(staging).as_posix() + "/"
+        validate_voice_resources(archive, app_prefix, keyboard_prefix)
+        info = plistlib.loads(archive.read(app_prefix + "Info.plist"))
+        microphone = info.get("NSMicrophoneUsageDescription")
+        if not isinstance(microphone, str) or not microphone.strip():
+            raise ValueError("Main app must declare NSMicrophoneUsageDescription")
+        if "audio" in info.get("UIBackgroundModes", []):
+            raise ValueError("Main app must not enable background audio")
+        shared_support = app_prefix + "SharedSupport/"
         for resource in ("SharedSupport.zip", "wanxiang-mini.zip"):
             if archive.getinfo(shared_support + resource).file_size == 0:
                 raise ValueError(f"{resource} is empty in the IPA")
@@ -113,6 +155,7 @@ def package(archive, output):
         if keyboard_attrs.get("RequestsOpenAccess") is not True:
             raise ValueError(f"{extensions[0]}: RequestsOpenAccess must be true")
 
+        validate_voice_binaries(app, extensions[0], keyboard_binary)
         sign_libraries(app)
         sign_bundle(keyboard_info, keyboard_binary, ROOT / "ios/HamsterKeyboard/HamsterKeyboard.entitlements")
         sign_bundle(app_info, app_binary, ROOT / "ios/Hamster/Hamster.entitlements")
@@ -121,7 +164,7 @@ def package(archive, output):
 
         ipa = staging / "package.ipa"
         subprocess.run(("zip", "-qry", ipa, "Payload"), cwd=staging, check=True)
-        validate_zip(ipa, staging, app, (app_binary, keyboard_binary))
+        validate_zip(ipa, staging, app, extensions[0], (app_binary, keyboard_binary))
         os.replace(ipa, output)
     print(f"Verified IPA: {output}")
 

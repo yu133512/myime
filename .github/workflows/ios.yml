@@ -12,13 +12,59 @@ on:
 permissions:
   contents: read
 
+env:
+  DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+
 jobs:
-  build:
+  sherpa:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Restore voice frameworks and model
+        id: voice-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/Frameworks/sherpa-onnx.xcframework
+            ios/Frameworks/onnxruntime.xcframework
+            ios/Packages/VoiceKit/Sources/Model
+            ios/Packages/VoiceKit/Tests/test_wavs
+          key: voice-macos15-xcode16.4-arm64-sherpa-v2.0.4-ort-v1.32.0-${{ hashFiles('scripts/ios/build_sherpa.sh', 'scripts/ios/fetch_voice_model.sh') }}
+      - name: Build static speech engine and fetch model
+        if: steps.voice-cache.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/ios/build_sherpa.sh
+          bash scripts/ios/fetch_voice_model.sh
+      - name: Collect voice dependencies
+        run: |
+          tar -cf "$RUNNER_TEMP/voice-dependencies.tar" \
+            ios/Frameworks/sherpa-onnx.xcframework \
+            ios/Frameworks/onnxruntime.xcframework \
+            ios/Packages/VoiceKit/Sources/Model \
+            ios/Packages/VoiceKit/Tests/test_wavs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: voice-dependencies
+          path: ${{ runner.temp }}/voice-dependencies.tar
+          if-no-files-found: error
+
+  build:
+    needs: sherpa
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: voice-dependencies
+          path: ${{ runner.temp }}
+      - name: Restore VoiceKit dependencies
+        run: |
+          tar -xf "$RUNNER_TEMP/voice-dependencies.tar"
+          bash scripts/ios/build_sherpa.sh --prepare-package
       - name: Check project and print Xcode version
         run: |
           python3 scripts/tests/check_step1.py
@@ -88,3 +134,22 @@ jobs:
         env:
           SWIFT_PACKAGE: ${{ matrix.package }}
         run: python3 scripts/ios/test_package.py "ios/Packages/$SWIFT_PACKAGE"
+
+
+  voice-test:
+    needs: sherpa
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: voice-dependencies
+          path: ${{ runner.temp }}
+      - name: Restore VoiceKit dependencies
+        run: |
+          tar -xf "$RUNNER_TEMP/voice-dependencies.tar"
+          bash scripts/ios/build_sherpa.sh --prepare-package
+      - name: Run VoiceKit simulator tests
+        run: python3 scripts/ios/test_package.py ios/Packages/VoiceKit

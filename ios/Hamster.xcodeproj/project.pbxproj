@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		E17A00000000000000000001 /* VoiceKit in Frameworks */ = {isa = PBXBuildFile; productRef = E17A00000000000000000002 /* VoiceKit */; };
+		E17A00000000000000000003 /* VoiceViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E17A00000000000000000004 /* VoiceViewController.swift */; };
+		E17A00000000000000000006 /* VoiceLicenses in Resources */ = {isa = PBXBuildFile; fileRef = E17A00000000000000000007 /* VoiceLicenses */; };
 		C00C26B72B0698E300E92F89 /* HamsterKeyboardKit in Frameworks */ = {isa = PBXBuildFile; productRef = C00C26B62B0698E300E92F89 /* HamsterKeyboardKit */; };
 		C01396FC2AB499D80043674A /* RimeSyncIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01396F92AB499CA0043674A /* RimeSyncIntent.swift */; };
 		C01396FD2AB499D80043674A /* RimeDeployIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01396FA2AB499CA0043674A /* RimeDeployIntent.swift */; };
@@ -64,6 +67,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		E17A00000000000000000004 /* VoiceViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceViewController.swift; sourceTree = "<group>"; };
+		E17A00000000000000000007 /* VoiceLicenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VoiceLicenses; path = LICENSES/Voice; sourceTree = SOURCE_ROOT; };
 		C000CA9D296EA72600EC5323 /* HamsterKeyboardInputViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HamsterKeyboardInputViewController.swift; sourceTree = "<group>"; };
 		C00749622ABAD48C00C5CD0A /* HamsterFileServer */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = HamsterFileServer; path = Packages/HamsterFileServer; sourceTree = "<group>"; };
 		C00E006C2A1B6AFD00180F81 /* zh */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = zh; path = zh.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -108,6 +113,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C053ADC32A5D503200EA7EEE /* HamsteriOS in Frameworks */,
+				E17A00000000000000000001 /* VoiceKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -151,6 +157,8 @@
 				C08387EE2A55467900EA8082 /* Assets */,
 				C03319D92A2DFEBB00CE4950 /* AppDelegete.swift */,
 				C03319DB2A2DFEF700CE4950 /* SceneDelegate.swift */,
+				E17A00000000000000000004 /* VoiceViewController.swift */,
+				E17A00000000000000000007 /* VoiceLicenses */,
 			);
 			path = Hamster;
 			sourceTree = "<group>";
@@ -257,6 +265,7 @@
 			name = Hamster;
 			packageProductDependencies = (
 				C053ADC22A5D503200EA7EEE /* HamsteriOS */,
+				E17A00000000000000000002 /* VoiceKit */,
 			);
 			productName = Hamster;
 			productReference = C03E8025296D4F4C0083E53A /* Hamster.app */;
@@ -315,6 +324,7 @@
 			);
 			mainGroup = C03E801C296D4F4C0083E53A;
 			packageReferences = (
+				E17A00000000000000000005 /* XCLocalSwiftPackageReference "Packages/VoiceKit" */,
 			);
 			productRefGroup = C03E8026296D4F4C0083E53A /* Products */;
 			projectDirPath = "";
@@ -344,6 +354,7 @@
 				C03319E22A2E1BEA00CE4950 /* LaunchScreen.storyboard in Resources */,
 				C02435B42A0490230080CFB4 /* Assets.xcassets in Resources */,
 				C0C7EAEC29E5A236008D4EE1 /* InfoPlist.strings in Resources */,
+				E17A00000000000000000006 /* VoiceLicenses in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -358,6 +369,7 @@
 				C01396FD2AB499D80043674A /* RimeDeployIntent.swift in Sources */,
 				C0DA3F422AFB5AE9003E74DA /* RimeDeployBackgroundIntent.swift in Sources */,
 				C03319DC2A2DFEF700CE4950 /* SceneDelegate.swift in Sources */,
+				E17A00000000000000000003 /* VoiceViewController.swift in Sources */,
 				C03319DA2A2DFEBB00CE4950 /* AppDelegete.swift in Sources */,
 				C02C4D982AC105CA00FF91BA /* IntentProvider.swift in Sources */,
 			);
@@ -721,7 +733,19 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		E17A00000000000000000005 /* XCLocalSwiftPackageReference "Packages/VoiceKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/VoiceKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
+		E17A00000000000000000002 /* VoiceKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E17A00000000000000000005 /* XCLocalSwiftPackageReference "Packages/VoiceKit" */;
+			productName = VoiceKit;
+		};
 		C00C26B62B0698E300E92F89 /* HamsterKeyboardKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = HamsterKeyboardKit;

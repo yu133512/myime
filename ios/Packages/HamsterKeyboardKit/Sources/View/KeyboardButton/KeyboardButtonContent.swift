@@ -27,8 +27,15 @@ public class KeyboardButtonContentView: NibLessView {
     return view
   }()
 
+  private var buttonImage: UIImage? {
+    if action == .space && keyboardContext.keyboardType.isChineseNineGrid {
+      return UIImage(systemName: "waveform")
+    }
+    return appearance.buttonImage(for: action)
+  }
+
   private lazy var imageContentView: ImageContentView = {
-    let view = ImageContentView(style: style, image: appearance.buttonImage(for: action), scaleFactor: appearance.buttonImageScaleFactor(for: action))
+    let view = ImageContentView(style: style, image: buttonImage, scaleFactor: appearance.buttonImageScaleFactor(for: action))
     return view
   }()
 
@@ -39,7 +46,9 @@ public class KeyboardButtonContentView: NibLessView {
 
   private lazy var contentView: UIView = {
     let view: UIView
-    if languageLabels != nil || (action == .space && keyboardContext.keyboardType.isChineseNineGrid) {
+    if action == .space && keyboardContext.keyboardType.isChineseNineGrid {
+      view = imageContentView
+    } else if languageLabels != nil {
       view = textContentView
     } else if action == .space {
       view = spaceContentView
@@ -246,7 +255,7 @@ public class KeyboardButtonContentView: NibLessView {
     if contentView is SpaceContentView {
       spaceContentView.setStyle(style)
     } else if contentView is ImageContentView {
-      if let image = appearance.buttonImage(for: action) {
+      if let image = buttonImage {
         imageContentView.setImage(image)
       }
       imageContentView.setStyle(style)

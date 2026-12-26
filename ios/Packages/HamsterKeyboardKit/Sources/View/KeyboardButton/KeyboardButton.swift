@@ -202,6 +202,10 @@ public class KeyboardButton: UIControl {
       isAccessibilityElement = true
       accessibilityTraits = .button
       accessibilityLabel = "删除"
+    } else if item.action == .space && keyboardContext.keyboardType.isChineseNineGrid {
+      isAccessibilityElement = true
+      accessibilityTraits = .button
+      accessibilityLabel = "空格"
     } else if let labels = keyboardContext.nineGridLanguageLabels(for: item.action) {
       isAccessibilityElement = true
       accessibilityTraits = .button

@@ -33,6 +33,7 @@ class KeyboardRootView: NibLessView {
   private var subscriptions = Set<AnyCancellable>()
   private var functionPanel: KeyboardFunctionPanelView?
   private var clipboardPanel: KeyboardClipboardPanel?
+  var onVoice: (() -> Void)?
   var makeClipboardPanel: ((@escaping () -> Void) -> KeyboardClipboardPanel?)?
 
   /// 当前键盘类型
@@ -150,6 +151,7 @@ class KeyboardRootView: NibLessView {
   /// 工具栏
   private lazy var toolbarView: UIView = {
     let view = KeyboardToolbarView(appearance: appearance, actionHandler: actionHandler, keyboardContext: keyboardContext, rimeContext: rimeContext)
+    view.onVoice = { [weak self] in self?.beginVoice() }
     view.onToggleFunctions = { [weak self] in self?.toggleFunctionPanel() }
     view.translatesAutoresizingMaskIntoConstraints = false
     return view
@@ -293,6 +295,11 @@ class KeyboardRootView: NibLessView {
     clipboardPanel?.reloadHistory()
   }
 
+  private func beginVoice() {
+    closeFunctionPanel()
+    onVoice?()
+  }
+
   private func handleFunctionPanelAction(_ action: KeyboardFunctionPanelItem.Action) {
     switch action {
     case .clipboard:
@@ -301,6 +308,8 @@ class KeyboardRootView: NibLessView {
       clipboardPanel = panel
       panel.setStyle(appearance.candidateBarStyle)
       showKeysOverlay(panel)
+    case .voice:
+      beginVoice()
     case .settings:
       closeFunctionPanel()
       actionHandler.handle(.release, on: KeyboardToolbarView.openSettingsAction)

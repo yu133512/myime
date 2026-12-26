@@ -22,7 +22,14 @@ protocol SubViewControllerFactory {
   func makeRimeViewController() -> RimeViewController
 }
 
+@MainActor
+public protocol VoicePageRouting: AnyObject {
+  func openVoice(fromKeyboard: Bool)
+}
+
 open class MainViewController: UISplitViewController {
+  public var voicePageFactory: (() -> (UIViewController & VoicePageRouting))?
+
   private let mainViewModel: MainViewModel
   private let subViewControllerFactory: SubViewControllerFactory
   private let settingsViewController: SettingsViewController
@@ -64,6 +71,8 @@ open class MainViewController: UISplitViewController {
     return vc
   }()
 
+  private var didAppear = false
+  private var pendingVoiceRoute: Bool?
   private var subscriptions = Set<AnyCancellable>()
 
   init(mainViewModel: MainViewModel, subViewControllerFactory: SubViewControllerFactory) {
@@ -92,6 +101,15 @@ open class MainViewController: UISplitViewController {
 // MARK: - override UIViewController
 
 extension MainViewController {
+  override open func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    didAppear = true
+    if let fromKeyboard = pendingVoiceRoute {
+      pendingVoiceRoute = nil
+      showVoicePage(fromKeyboard: fromKeyboard)
+    }
+  }
+
   override open func viewDidLoad() {
     super.viewDidLoad()
 
@@ -141,6 +159,8 @@ extension MainViewController {
       presentFinderViewController()
     case .uploadInputSchema:
       presentUploadInputSchemaViewController()
+    case .voice:
+      showVoicePage(fromKeyboard: false)
     case .clipboard:
       presentViewController(ClipboardHistoryViewController())
     case .keyboardSettings:
@@ -159,6 +179,21 @@ extension MainViewController {
       presentMainViewController()
     default:
       return
+    }
+  }
+
+  public func showVoicePage(fromKeyboard: Bool) {
+    guard didAppear else {
+      pendingVoiceRoute = fromKeyboard
+      return
+    }
+    let current = isCollapsed ? primaryNavigationViewController.topViewController
+      : secondaryNavigationViewController.topViewController
+    if let page = current as? VoicePageRouting {
+      page.openVoice(fromKeyboard: fromKeyboard)
+    } else if let page = voicePageFactory?() {
+      page.openVoice(fromKeyboard: fromKeyboard)
+      presentViewController(page)
     }
   }
 

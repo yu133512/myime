@@ -28,10 +28,24 @@ class KeyboardToolbarView: NibLessView {
 
   static let openSettingsAction = KeyboardAction.url(URL(string: "\(HamsterConstants.appURL)/main"), id: "openHamster")
 
+  static let openVoiceAction = KeyboardAction.url(URL(string: VoiceTransferStore.route), id: "openVoice")
+
+  var onVoice: (() -> Void)?
   var onToggleFunctions: (() -> Void)?
 
   private lazy var functionButton = makeButton(symbol: "command", accessibilityLabel: "功能",
                                               action: #selector(toggleFunctions))
+  private lazy var voiceButton: UIButton = {
+    let button = makeButton(symbol: "mic.fill", accessibilityLabel: "语音输入", action: #selector(openVoice))
+    var configuration = UIButton.Configuration.plain()
+    configuration.image = UIImage(systemName: "mic.fill")
+    configuration.title = "点击说话"
+    configuration.imagePadding = 4
+    configuration.preferredSymbolConfigurationForImage = .init(font: .systemFont(ofSize: 14))
+    configuration.contentInsets = .init(top: 0, leading: 9, bottom: 0, trailing: 9)
+    button.configuration = configuration
+    return button
+  }()
   private lazy var iconButton = makeButton(symbol: "r.circle", accessibilityLabel: "打开主应用",
                                           action: #selector(openHamsterApp))
   private lazy var dismissKeyboardButton = makeButton(symbol: "chevron.down", accessibilityLabel: "收起键盘",
@@ -50,7 +64,6 @@ class KeyboardToolbarView: NibLessView {
   }
 
   private let commonFunctionBar = UIView()
-  // Additional leading controls can be inserted after the command button.
   private let leadingControls = UIStackView()
 
   /// 候选文字视图
@@ -113,6 +126,7 @@ class KeyboardToolbarView: NibLessView {
     if keyboardContext.displaySettingsButton {
       leadingControls.addArrangedSubview(functionButton)
     }
+    leadingControls.addArrangedSubview(voiceButton)
     if keyboardContext.displayAppIconButton {
       leadingControls.addArrangedSubview(iconButton)
     }
@@ -143,8 +157,10 @@ class KeyboardToolbarView: NibLessView {
       constraints += [
         diameter,
         button.heightAnchor.constraint(lessThanOrEqualTo: commonFunctionBar.heightAnchor),
-        button.widthAnchor.constraint(equalTo: button.heightAnchor),
       ]
+      if button !== voiceButton {
+        constraints.append(button.widthAnchor.constraint(equalTo: button.heightAnchor))
+      }
     }
 
     NSLayoutConstraint.activate(constraints)
@@ -152,6 +168,7 @@ class KeyboardToolbarView: NibLessView {
 
   override func setupAppearance() {
     self.style = appearance.candidateBarStyle
+    voiceButton.configuration?.baseForegroundColor = style.toolbarButtonFrontColor
     for case let button as UIButton in leadingControls.arrangedSubviews + commonFunctionBar.subviews {
       button.tintColor = style.toolbarButtonFrontColor
       button.backgroundColor = style.toolbarButtonBackgroundColor
@@ -171,6 +188,11 @@ class KeyboardToolbarView: NibLessView {
 
     guard !inputKeys.isEmpty, !keyboardContext.enableEmbeddedInputMode else { return }
     candidateBarView.phoneticLabel.text = keyboardContext.keyboardType.isChineseNineGrid ? rimeContext.t9UserInputKey : inputKeys
+  }
+
+  @objc private func openVoice(_ button: UIButton) {
+    touchCancel(button)
+    onVoice?()
   }
 
   @objc private func toggleFunctions(_ button: UIButton) {

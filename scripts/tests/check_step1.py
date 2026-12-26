@@ -133,6 +133,8 @@ def check_ios():
     toolbar = IOS / "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift"
     require('HamsterConstants.appURL' in toolbar.read_text(encoding="utf-8"), "Toolbar must reuse appURL")
 
+    check_voice_integration(app_info, objects, targets)
+
     obsolete = re.compile(
         r"cloudkit|\bCKContainer\b|forUbiquityContainerIdentifier|NSUbiquitousContainers|"
         r"aps-environment|com\.apple\.developer\.(?:icloud|ubiquity)|"
@@ -152,6 +154,65 @@ def check_ios():
     for scheme in (IOS / "Hamster.xcodeproj/xcshareddata/xcschemes").glob("*.xcscheme"):
         ElementTree.parse(scheme)
     print(f"iOS project, targets, URL routes and {len(plists)} plists/entitlements are valid")
+
+
+def check_voice_integration(app_info, objects, targets):
+    packages = IOS / "Packages"
+    store = (packages / "HamsterKit/Sources/VoiceTransferStore.swift").read_text(encoding="utf-8")
+    scene = (IOS / "Hamster/SceneDelegate.swift").read_text(encoding="utf-8")
+    views = (packages / "HamsteriOS/Sources/Model/SettingsSubView.swift").read_text(encoding="utf-8")
+    toolbar = (packages / "HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift").read_text(encoding="utf-8")
+    require('HamsterConstants.appURL + "/voice"' in store and "VoiceTransferStore.route" in toolbar
+            and "VoiceTransferStore.route" in scene and scene.count("if openVoiceURL(url)") == 2
+            and "showVoicePage(fromKeyboard: true)" in scene and "case voice" in views,
+            "Voice URL must route from the keyboard through both scene entry points")
+    require(bool(app_info.get("NSMicrophoneUsageDescription"))
+            and "audio" not in app_info.get("UIBackgroundModes", []), "Invalid microphone settings")
+
+    def package_products(target):
+        return {objects[ref]["productName"] for ref in target["packageProductDependencies"]}
+
+    require(package_products(targets["Hamster"]) == {"HamsteriOS", "VoiceKit"}, "Main app must link VoiceKit")
+    keyboard = targets["HamsterKeyboard"]
+    require(package_products(keyboard) == {"HamsterKeyboardKit"}, "Unexpected keyboard package dependency")
+    voice_dependency = next(objects[ref] for ref in targets["Hamster"]["packageProductDependencies"]
+                            if objects[ref]["productName"] == "VoiceKit")
+    require(objects[voice_dependency["package"]]["relativePath"] == "Packages/VoiceKit",
+            "VoiceKit must be a local package")
+
+    engine = re.compile(r"VoiceKit|SherpaOnnx|sherpa-onnx|onnxruntime|model\.int8\.onnx", re.I)
+    for phase in keyboard["buildPhases"]:
+        for build_file in objects[phase].get("files", []):
+            file = objects[build_file]
+            reference = objects[file.get("fileRef") or file["productRef"]]
+            require(not engine.search(repr(reference)), "Speech engine or assets listed in keyboard build phase")
+    for package in ("HamsterKit", "HamsterKeyboardKit", "HamsteriOS", "HamsterUIKit", "HamsterFileServer", "RimeKit"):
+        manifest = (packages / package / "Package.swift").read_text(encoding="utf-8")
+        require(not engine.search(manifest), f"{package} must build independently of VoiceKit")
+    for directory in (IOS / "HamsterKeyboard", packages / "HamsterKit/Sources",
+                      packages / "HamsterKeyboardKit/Sources"):
+        for source in directory.rglob("*.swift"):
+            require(not engine.search(source.read_text(encoding="utf-8")), f"{source.name} references speech engine")
+
+    build = (ROOT / "scripts/ios/build_sherpa.sh").read_text(encoding="utf-8")
+    model = (ROOT / "scripts/ios/fetch_voice_model.sh").read_text(encoding="utf-8")
+    checks = (
+        (build, "source_sha", "471fe179fc14b19e7b37361c0b6db219fc3e9b739bb07d90b04c4ef7d52f0587",
+         'download "https://codeload.github.com/k2-fsa/sherpa-onnx/tar.gz/$commit"', '"$work/source.tar.gz" "$source_sha"'),
+        (build, "ort_sha", "2fd99488c8033955795fd5b8785cd7308486fdbff7ec304685e8fe2b83137172",
+         'download "https://github.com/csukuangfj/onnxruntime-libs/releases/download/',
+         '"$work/ort.zip" "$ort_sha"'),
+        (model, "sha", "b3b309f7ce4a737195fcc6963ea19b0653a7d3401580af5ae0d3e284cbb71f0b",
+         '"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$name.tar.bz2"',
+         '"$archive" "$sha"'),
+    )
+    for script, variable, digest, url, verification in checks:
+        require(f"{variable}={digest}" in script and url in script and verification in script,
+                f"Missing pinned download or checksum for {variable}")
+    require(build.count("https://") == 2 and "shasum -a 256 -c -" in build
+            and model.count("https://") == 1 and 'file_digest(stream, "sha256")' in model
+            and "actual_sha != expected_sha" in model, "Voice downloads must verify SHA-256")
+    print("Voice route, package boundaries and download checksums are valid")
 
 
 def check_clipboard_storage_boundary():
@@ -229,7 +290,7 @@ def workflow_yaml(path):
     return result
 
 
-def check_workflow(platform, paths, runners):
+def check_workflow(platform, paths, runners, dependencies=None):
     path = ROOT / f".github/workflows/{platform}.yml"
     workflow = workflow_yaml(path)
     require(workflow["permissions"] == {"contents": "read"}, f"{path.name}: unexpected permissions")
@@ -239,10 +300,12 @@ def check_workflow(platform, paths, runners):
     require(trigger["push"] == {"branches": ["main"], "paths": [*paths, path.relative_to(ROOT).as_posix()]},
             f"{path.name}: unexpected push filters")
     jobs = workflow["jobs"]
+    dependencies = dependencies or {}
     require(set(jobs) == set(runners), f"{path.name}: unexpected job names")
     for name, runner in runners.items():
         job = jobs[name]
-        require(job["runs-on"] == runner and "needs" not in job, f"{path.name}/{name}: incorrect runner or dependency")
+        require(job["runs-on"] == runner and job.get("needs") == dependencies.get(name),
+                f"{path.name}/{name}: incorrect runner or dependency")
         steps = job["steps"]
         require(len(steps) >= 2 and steps[0]["uses"] == "actions/checkout@v7",
                 f"{path.name}/{name}: expected checkout first")
@@ -281,9 +344,17 @@ def main():
     try:
         check_ios()
         check_clipboard_storage_boundary()
-        ios = check_workflow("ios", ["ios/**", "scripts/**"], {"build": "macos-15", "test": "macos-15"})
+        ios = check_workflow(
+            "ios", ["ios/**", "scripts/**"],
+            {name: "macos-15" for name in ("sherpa", "build", "test", "voice-test")},
+            {"build": "sherpa", "voice-test": "sherpa"},
+        )
         check_ios_xcodebuild(ios)
-        require("HamsterKit" in ios["test"]["strategy"]["matrix"]["package"], "iOS test job must include HamsterKit")
+        require(set(ios["test"]["strategy"]["matrix"]["package"]) ==
+                {"HamsterKit", "HamsterKeyboardKit", "HamsteriOS", "HamsterUIKit", "HamsterFileServer", "RimeKit"},
+                "Original package tests must run independently")
+        require(any("test_package.py ios/Packages/VoiceKit" in step.get("run", "")
+                    for step in ios["voice-test"]["steps"]), "VoiceKit simulator tests are missing")
         require(all("submodules" not in job["steps"][0]["with"] for job in ios.values()),
                 "iOS job should not check out submodules")
         android = check_workflow("android", ["android/**", ".gitmodules"], {"build": "ubuntu-24.04"})["build"]
