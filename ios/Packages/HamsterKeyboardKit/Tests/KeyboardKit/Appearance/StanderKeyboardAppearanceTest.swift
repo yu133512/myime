@@ -36,6 +36,33 @@ final class StanderKeyboardAppearanceTest: XCTestCase {
     print("\(key.labelText) fontSize: \(fontSize), fontWeight: \(String(describing: fontWeight))")
   }
 
+  func testChineseNineGridFontSize() {
+    let context = KeyboardContext()
+    context.setKeyboardType(.chineseNineGrid)
+    let appearance = StandardKeyboardAppearance(keyboardContext: context)
+
+    for label in ["@/.", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"] {
+      let action = KeyboardAction.chineseNineGrid(Symbol(char: label))
+      XCTAssertEqual(appearance.buttonFontSize(for: action), 17, label)
+      XCTAssertEqual(appearance.buttonFontSize(for: Key(action: action)), 17, label)
+    }
+  }
+
+  func testOtherLayoutsKeepTheirFontSizes() {
+    let context = KeyboardContext()
+    let appearance = StandardKeyboardAppearance(keyboardContext: context)
+    let letter = KeyboardAction.character("a")
+    XCTAssertEqual(appearance.buttonFontSize(for: letter), 26)
+    XCTAssertEqual(appearance.buttonFontSize(for: Key(action: letter)), 26)
+
+    context.setKeyboardType(.numericNineGrid)
+    let digitActions: [KeyboardAction] = [.character("2"), .symbol(Symbol(char: "2"))]
+    for digit in digitActions {
+      XCTAssertEqual(appearance.buttonFontSize(for: digit), 23)
+      XCTAssertEqual(appearance.buttonFontSize(for: Key(action: digit)), 23)
+    }
+  }
+
   func testPerformanceExample() throws {
     // This is an example of a performance test case.
     self.measure {

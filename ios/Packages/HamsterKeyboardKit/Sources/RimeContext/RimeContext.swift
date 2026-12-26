@@ -115,6 +115,14 @@ public class RimeContext {
     }
   }
 
+  @MainActor private var keyboardLayout: KeyboardType?
+  // Retain the Chinese layout while a temporary keyboard is visible.
+  @MainActor private var chineseLayout: KeyboardType?
+  @MainActor private var isStartingKeyboardEngine = false
+  @MainActor private var isSelectingLayoutSchema = false
+  @MainActor private var schemaBeforeNineGrid: String?
+  @MainActor private var simplifiedModeKey = "traditionalization"
+
   public init() {}
 
   func setMaximumNumberOfCandidateWords(_ count: Int) {
@@ -136,7 +144,9 @@ public extension RimeContext {
     self.userInputKey = ""
     self.selectCandidatePinyin = nil
     self.suggestions.removeAll(keepingCapacity: false)
-    Rime.shared.cleanComposition()
+    if !isStartingKeyboardEngine {
+      Rime.shared.cleanComposition()
+    }
   }
 
   func resetCommitText() {
@@ -196,20 +206,32 @@ public extension RimeContext {
 
   /// RIME 启动
   /// 注意：仅用于键盘扩展调用
-  func start(hasFullAccess: Bool) async {
+  @MainActor
+  func start(hasFullAccess: Bool, simplifiedModeKey: String = "traditionalization") async {
+    guard !isStartingKeyboardEngine, !isRunning else { return }
+    isStartingKeyboardEngine = true
+    self.simplifiedModeKey = simplifiedModeKey
+
+    await Task.detached {
+      Rime.shared.start(Rime.createTraits(
+        sharedSupportDir: FileManager.appGroupSharedSupportDirectoryURL.path,
+        userDataDir: hasFullAccess ? FileManager.appGroupUserDataDirectoryURL.path : FileManager.sandboxUserDataDirectory.path
+      ))
+    }.value
+
     Rime.shared.setNotificationDelegate(self)
-
-    // 启动
-    Rime.shared.start(Rime.createTraits(
-      sharedSupportDir: FileManager.appGroupSharedSupportDirectoryURL.path,
-      userDataDir: hasFullAccess ? FileManager.appGroupUserDataDirectoryURL.path : FileManager.sandboxUserDataDirectory.path
-    ))
-
-    // 设置初始输入方案
+    // Restore the persisted user schema before applying the latest layout.
+    isSelectingLayoutSchema = true
+    Rime.shared.createSession()
+    isSelectingLayoutSchema = false
     setupRimeInputSchema()
+    isStartingKeyboardEngine = false
+    if let chineseLayout {
+      applyKeyboardLayoutSchema(chineseLayout)
+    }
 
-    // 中英状态同步
-    await setAsciiMode(Rime.shared.isAsciiMode())
+    setAsciiMode(Rime.shared.isAsciiMode())
+    syncTraditionalSimplifiedChineseMode(simplifiedModeKey: simplifiedModeKey)
   }
 
   /// RIME 关闭
@@ -437,6 +459,7 @@ public extension RimeContext {
 
 public extension RimeContext {
   /// 设置用户输入方案
+  @MainActor
   func setupRimeInputSchema() {
     let schema: RimeSchema
     if let currentSchema = currentSchema {
@@ -452,9 +475,65 @@ public extension RimeContext {
     Logger.statistics.info("self.rimeEngine set schema: \(schema.schemaName), handle = \(handle)")
   }
 
+  @MainActor @discardableResult
+  internal func updateKeyboardLayout(_ layout: KeyboardType) -> Bool {
+    guard keyboardLayout != layout else { return false }
+    let previousLayout = keyboardLayout
+    keyboardLayout = layout
+
+    if layout.isChineseNineGrid || layout.isChinesePrimaryKeyboard || layout.isCustom {
+      chineseLayout = layout
+    }
+    guard !isStartingKeyboardEngine, isRunning else { return false }
+
+    let hadComposition = previousLayout != nil && (!userInputKey.isEmpty || Rime.shared.status().isComposing)
+    if hadComposition {
+      resetCommitText()
+      rimeContext = nil
+      reset()
+    }
+    applyKeyboardLayoutSchema(layout)
+    return hadComposition
+  }
+
+  @MainActor
+  private func applyKeyboardLayoutSchema(_ layout: KeyboardType) {
+    let isNineGrid = layout.isChineseNineGrid
+    let isRestoring = schemaBeforeNineGrid != nil && (layout.isChinesePrimaryKeyboard || layout.isCustom)
+    guard isNineGrid || isRestoring else { return }
+    let activeSchemaID = Rime.shared.currentSchema()?.schemaId
+    let deployedSchemaIDs: Set<String> = isNineGrid ? Set(Rime.shared.getSchemas().map(\.schemaId)) : []
+    let desiredSchemaID = KeyboardLayoutSchema.desiredSchema(
+      for: layout,
+      currentSchemaID: activeSchemaID,
+      deployedSchemaIDs: deployedSchemaIDs,
+      userSchemaID: currentSchema?.schemaId ?? selectSchemas.first?.schemaId ?? schemaBeforeNineGrid
+    )
+
+    if isNineGrid, desiredSchemaID.map(KeyboardLayoutSchema.isNineGrid) != true {
+      Logger.statistics.warning("T9 schema is unavailable for the nine-grid layout.")
+    }
+    guard let desiredSchemaID else { return }
+    if desiredSchemaID == activeSchemaID {
+      if isRestoring { schemaBeforeNineGrid = nil }
+      return
+    }
+
+    let traditional = Rime.shared.simplifiedChineseMode(key: simplifiedModeKey)
+    isSelectingLayoutSchema = true
+    defer { isSelectingLayoutSchema = false }
+    if Rime.shared.setSchema(desiredSchemaID) {
+      schemaBeforeNineGrid = isRestoring ? nil : (schemaBeforeNineGrid ?? activeSchemaID)
+      Rime.shared.setSimplifiedChineseMode(key: simplifiedModeKey, value: traditional)
+    } else {
+      Logger.statistics.error("Could not select the schema for the keyboard layout.")
+    }
+  }
+
   /// 切换最近一次输入方案
   @MainActor
   func switchLatestInputSchema() {
+    guard !isStartingKeyboardEngine else { return }
     let latestSchema: RimeSchema
     if let schema = self.latestSchema {
       latestSchema = schema
@@ -474,12 +553,15 @@ public extension RimeContext {
       self.currentSchema = latestSchema
     }
     self.reset()
+    if let chineseLayout, chineseLayout.isChineseNineGrid, isRunning {
+      applyKeyboardLayoutSchema(chineseLayout)
+    }
   }
 
   /// 触发 RIME 的 switcher
   @MainActor
   func switcher() {
-    guard !hotKeys.isEmpty else { return }
+    guard !isStartingKeyboardEngine, !hotKeys.isEmpty else { return }
     let hotkey = hotKeys[0] // 取第一个
     let hotKeyCode = RimeContext.hotKeyCodeMapping[hotkey, default: XK_F4]
     let hotKeyModifier = RimeContext.hotKeyCodeModifiersMapping[hotkey, default: Int32(0)]
@@ -575,15 +657,20 @@ extension RimeContext: IRimeNotificationDelegate {
   @MainActor
   public func onLoadingSchema(_ loadSchema: String) {
     Logger.statistics.info("HamsterRimeNotification: onLoadingSchema, schema: \(loadSchema)")
-    Task {
-      let currentSchema = self.currentSchema
-      let schemaID = loadSchema.split(separator: "/").map { String($0) }[0]
-      guard !schemaID.isEmpty, currentSchema?.schemaId != schemaID else { return }
-      // 从当前全部方案列表中获取
-      guard let changeSchema = self.schemas.first(where: { $0.schemaId == schemaID }) else { return }
-      self.setCurrentSchema(changeSchema)
-      self.optionState = changeSchema.schemaName
-      Logger.statistics.info("loading schema callback: currentSchema = \(changeSchema.schemaName), latestSchema = \(currentSchema?.schemaName)")
+    // librime delivers the notification synchronously during schema selection.
+    guard !isSelectingLayoutSchema,
+          let schema = loadSchema.split(separator: "/").first else { return }
+    let schemaID = String(schema)
+    Task { @MainActor in
+      guard self.isRunning, Rime.shared.currentSchema()?.schemaId == schemaID else { return }
+      if self.currentSchema?.schemaId != schemaID,
+         let changeSchema = self.schemas.first(where: { $0.schemaId == schemaID }) {
+        self.setCurrentSchema(changeSchema)
+        self.optionState = changeSchema.schemaName
+      }
+      if let chineseLayout = self.chineseLayout, chineseLayout.isChineseNineGrid {
+        self.applyKeyboardLayoutSchema(chineseLayout)
+      }
     }
   }
 }
@@ -596,6 +683,7 @@ public extension RimeContext {
    */
   @MainActor
   func tryHandleInputText(_ text: String) -> Bool {
+    guard !isStartingKeyboardEngine else { return false }
     // 由rime处理全部符号
     let handled = Rime.shared.inputKey(text)
 
@@ -624,6 +712,7 @@ public extension RimeContext {
    */
   @MainActor
   func tryHandleInputCode(_ code: Int32, modifier: Int32 = 0) -> Bool {
+    guard !isStartingKeyboardEngine else { return false }
     // 由rime处理全部符号
     let handled = Rime.shared.inputKeyCode(code, modifier: modifier)
     // 处理失败则返回 inputText

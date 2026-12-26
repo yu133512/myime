@@ -506,6 +506,7 @@ open class StandardKeyboardAppearance: KeyboardAppearance {
   /// 用于特定操作需要覆盖的字体大小。
   func buttonFontSizeActionOverride(for action: KeyboardAction) -> CGFloat? {
     switch action {
+    case .chineseNineGrid: return 17
     case .keyboardType(let type): return buttonFontSize(for: type)
     case .space: return 16
     default: return nil

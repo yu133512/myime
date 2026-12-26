@@ -346,6 +346,21 @@ public class KeyboardSettingsViewModel: ObservableObject, Hashable, Identifiable
     }
   }
 
+  public var displaySettingsButton: Bool {
+    get {
+      HamsterAppDependencyContainer.shared.configuration.toolbar?.displaySettingsButton ?? true
+    }
+    set {
+      let container = HamsterAppDependencyContainer.shared
+      var toolbar = container.configuration.toolbar ?? KeyboardToolbarConfiguration()
+      toolbar.displaySettingsButton = newValue
+      container.configuration.toolbar = toolbar
+      var applicationToolbar = container.applicationConfiguration.toolbar ?? KeyboardToolbarConfiguration()
+      applicationToolbar.displaySettingsButton = newValue
+      container.applicationConfiguration.toolbar = applicationToolbar
+    }
+  }
+
   public var displayAppIconButton: Bool {
     get {
       HamsterAppDependencyContainer.shared.configuration.toolbar?.displayAppIconButton ?? false
@@ -922,6 +937,12 @@ public class KeyboardSettingsViewModel: ObservableObject, Hashable, Identifiable
         toggleValue: { [unowned self] in enableToolbar },
         toggleHandled: { [unowned self] in
           enableToolbar = $0
+        }),
+      .init(
+        text: "显示设置按钮",
+        toggleValue: { [unowned self] in displaySettingsButton },
+        toggleHandled: { [unowned self] in
+          displaySettingsButton = $0
         }),
       .init(
         text: "显示应用图标",

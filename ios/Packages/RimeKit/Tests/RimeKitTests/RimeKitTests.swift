@@ -83,15 +83,21 @@ final class RimeKitTests: XCTestCase {
     print("[WanxiangTest] wanxiang lua calc 'V1+2' candidates: \(calcCandidates.map(\.text))")
     Rime.shared.cleanComposition()
 
-    // Test t9 schema if present
-    if schemas.contains(where: { $0.schemaId == "t9" }) {
-      let selectedT9 = Rime.shared.setSchema("t9")
-      for ch in "64426" {
-        _ = Rime.shared.inputKey(String(ch))
-      }
-      let t9Candidates = Rime.shared.candidateListWithIndex(index: 0, andCount: 5)
-      print("[WanxiangTest] t9 selected=\(selectedT9), '64426' candidates: \(t9Candidates.map(\.text))")
-      Rime.shared.cleanComposition()
+    XCTAssertTrue(schemas.contains(where: { $0.schemaId == "t9" }), "Expected t9 schema to be deployed")
+    XCTAssertTrue(Rime.shared.setSchema("t9"), "Expected t9 schema selection to succeed")
+    for ch in "64426" {
+      _ = Rime.shared.inputKey(String(ch))
     }
+    let t9Candidates = Rime.shared.candidateListWithIndex(index: 0, andCount: 5)
+    XCTAssertTrue(t9Candidates.contains(where: { $0.text == "你好" }), "Expected 你好 in t9 candidates for 64426")
+    Rime.shared.cleanComposition()
+
+    XCTAssertTrue(Rime.shared.setSchema("wanxiang"), "Expected to restore the wanxiang schema")
+    for ch in "nihao" {
+      _ = Rime.shared.inputKey(String(ch))
+    }
+    let restoredCandidates = Rime.shared.candidateListWithIndex(index: 0, andCount: 5)
+    XCTAssertTrue(restoredCandidates.contains(where: { $0.text == "你好" }), "Expected 你好 in wanxiang candidates after restoring the schema")
+    Rime.shared.cleanComposition()
   }
 }

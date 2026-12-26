@@ -371,6 +371,10 @@ public class KeyboardContext: ObservableObject {
   }
 
   /// 工具栏应用图标按钮
+  var displaySettingsButton: Bool {
+    hamsterConfiguration?.toolbar?.displaySettingsButton ?? true
+  }
+
   var displayAppIconButton: Bool {
     hamsterConfiguration?.toolbar?.displayAppIconButton ?? false
   }

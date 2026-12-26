@@ -9,6 +9,7 @@ toolbar:
   enableToolbar: true
   # 显示键盘 icon 按钮
   displayAppIconButton: false
+  displaySettingsButton: true
   # 显示键盘 dissmiss 按钮
   displayKeyboardDismissButton: false
   # 工具栏总高度

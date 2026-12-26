@@ -43,6 +43,15 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     // setupNextKeyboardBehavior()
     // KeyboardUrlOpener.shared.controller = self
     setupCombineRIMEInput()
+    rimeContext.updateKeyboardLayout(keyboardContext.keyboardType)
+    keyboardContext.keyboardTypePublished
+      .sink { [weak self] layout in
+        guard let self else { return }
+        if self.rimeContext.updateKeyboardLayout(layout), self.keyboardContext.enableEmbeddedInputMode {
+          self.textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
+        }
+      }
+      .store(in: &cancellables)
   }
 
   override open func viewWillAppear(_ animated: Bool) {
@@ -545,9 +554,10 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     // }
 
     // rime 引擎处理
+    if keyboardContext.keyboardType.isChineseNineGrid, !rimeContext.isRunning { return }
     let handled = rimeContext.tryHandleInputText(text)
     if !handled {
-      Logger.statistics.error("try handle input text: \(text), handle false")
+      Logger.statistics.error("Rime did not handle keyboard input.")
       insertTextPatch(text)
       return
     }
@@ -828,43 +838,17 @@ private extension KeyboardInputViewController {
    RIME 引擎设置
    */
   func setupRIME() {
-    // 异步 RIME 引擎启动
-    Task.detached { [unowned self] in
-//      if await rimeContext.isRunning {
-//        Logger.statistics.debug("shutdown rime engine")
-//        // 这里关闭引擎是为了使 RIME 内存中的自造词落盘。
-//        await shutdownRIME()
-//      }
+    let configuration = keyboardContext.hamsterConfiguration
+    if let maximumNumberOfCandidateWords = configuration?.rime?.maximumNumberOfCandidateWords {
+      rimeContext.setMaximumNumberOfCandidateWords(maximumNumberOfCandidateWords)
+    }
+    if let swipePaging = configuration?.toolbar?.swipePaging {
+      rimeContext.setUseContextPaging(!swipePaging)
+    }
 
-      // 检测是否需要覆盖 RIME 目录
-      // let overrideRimeDirectory = UserDefaults.hamster.overrideRimeDirectory
-
-      // 检测对 appGroup 路径下是否有写入权限，如果没有写入权限，则需要将 appGroup 下文件复制到键盘的 Sandbox 路径下
-//      if await !self.hasFullAccess {
-//        do {
-//          try FileManager.syncAppGroupUserDataDirectoryToSandbox(override: overrideRimeDirectory)
-//
-//          // 注意：如果没有开启键盘完全访问权限，则无权对 UserDefaults.hamster 写入
-//          UserDefaults.hamster.overrideRimeDirectory = false
-//        } catch {
-//          Logger.statistics.error("FileManager.syncAppGroupUserDataDirectoryToSandbox(override: \(overrideRimeDirectory)) error: \(error.localizedDescription)")
-//        }
-//      }
-
-      guard await !rimeContext.isRunning else { return }
-
-      if let maximumNumberOfCandidateWords = await keyboardContext.hamsterConfiguration?.rime?.maximumNumberOfCandidateWords {
-        await rimeContext.setMaximumNumberOfCandidateWords(maximumNumberOfCandidateWords)
-      }
-
-      if let swipePaging = await keyboardContext.hamsterConfiguration?.toolbar?.swipePaging {
-        await rimeContext.setUseContextPaging(swipePaging == false)
-      }
-
-      await rimeContext.start(hasFullAccess: true)
-
-      let simplifiedModeKey = await keyboardContext.hamsterConfiguration?.rime?.keyValueOfSwitchSimplifiedAndTraditional ?? ""
-      await rimeContext.syncTraditionalSimplifiedChineseMode(simplifiedModeKey: simplifiedModeKey)
+    let simplifiedModeKey = configuration?.rime?.keyValueOfSwitchSimplifiedAndTraditional ?? "traditionalization"
+    Task { [weak self] in
+      await self?.rimeContext.start(hasFullAccess: true, simplifiedModeKey: simplifiedModeKey)
     }
   }
 
@@ -907,6 +891,7 @@ private extension KeyboardInputViewController {
 
         // 写入 userInputKey
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.001) {
+          guard inputText == self.rimeContext.userInputKey else { return }
           if self.keyboardContext.keyboardType.isChineseNineGrid {
             let t9UserInputKey = self.rimeContext.t9UserInputKey
             self.textDocumentProxy.setMarkedText(t9UserInputKey, selectedRange: NSMakeRange(t9UserInputKey.utf8.count, 0))
