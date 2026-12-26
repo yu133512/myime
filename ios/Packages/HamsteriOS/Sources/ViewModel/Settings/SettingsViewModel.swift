@@ -129,6 +129,14 @@ public class SettingsViewModel: ObservableObject {
           }
         ),
         .init(
+          icon: UIImage(systemName: "wand.and.stars"),
+          text: "AI 助手",
+          accessoryType: .disclosureIndicator,
+          navigationAction: { [unowned self] in
+            self.mainViewModel.subViewSubject.send(.ai)
+          }
+        ),
+        .init(
           icon: UIImage(systemName: "doc.on.clipboard"),
           text: "剪贴板",
           accessoryType: .disclosureIndicator,

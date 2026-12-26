@@ -5,6 +5,7 @@ on:
       - main
     paths:
       - 'ios/**'
+      - 'shared/**'
       - 'scripts/**'
       - '.github/workflows/ios.yml'
   workflow_dispatch:

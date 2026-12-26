@@ -33,6 +33,8 @@ class KeyboardRootView: NibLessView {
   private var subscriptions = Set<AnyCancellable>()
   private var functionPanel: KeyboardFunctionPanelView?
   private var clipboardPanel: KeyboardClipboardPanel?
+  private var aiPanel: KeyboardAIPanel?
+  var makeAIPanel: ((AIAction, @escaping () -> Void) -> KeyboardAIPanel?)?
   var onVoice: (() -> Void)?
   var makeClipboardPanel: ((@escaping () -> Void) -> KeyboardClipboardPanel?)?
 
@@ -230,6 +232,7 @@ class KeyboardRootView: NibLessView {
     backgroundColor = appearance.backgroundStyle.backgroundColor
     functionPanel?.setStyle(appearance.candidateBarStyle)
     clipboardPanel?.setStyle(appearance.candidateBarStyle)
+    aiPanel?.setStyle(appearance.candidateBarStyle)
     contentMode = .redraw
   }
 
@@ -240,7 +243,7 @@ class KeyboardRootView: NibLessView {
   // MARK: - Function panel
 
   private func toggleFunctionPanel() {
-    if functionPanel != nil || clipboardPanel != nil {
+    if functionPanel != nil || clipboardPanel != nil || aiPanel != nil {
       closeFunctionPanel()
       return
     }
@@ -279,16 +282,27 @@ class KeyboardRootView: NibLessView {
   }
 
   private func closeFunctionPanel() {
-    guard functionPanel != nil || clipboardPanel != nil else { return }
+    guard functionPanel != nil || clipboardPanel != nil || aiPanel != nil else { return }
     functionPanel?.removeFromSuperview()
     functionPanel = nil
     clipboardPanel?.removeFromSuperview()
     clipboardPanel = nil
+    aiPanel?.discard()
+    aiPanel?.removeFromSuperview()
+    aiPanel = nil
     primaryKeyboardView.isHidden = false
   }
 
   func closeClipboardPanel() {
     if clipboardPanel != nil { closeFunctionPanel() }
+  }
+
+  func closeAIPanel() {
+    if aiPanel != nil { closeFunctionPanel() }
+  }
+
+  func updateAIPanel() {
+    aiPanel?.updateReplacementAvailability()
   }
 
   func refreshClipboardPanel() {
@@ -306,6 +320,12 @@ class KeyboardRootView: NibLessView {
       closeFunctionPanel()
       guard let panel = makeClipboardPanel?({ [weak self] in self?.closeClipboardPanel() }) else { return }
       clipboardPanel = panel
+      panel.setStyle(appearance.candidateBarStyle)
+      showKeysOverlay(panel)
+    case .ai(let action):
+      closeFunctionPanel()
+      guard let panel = makeAIPanel?(action, { [weak self] in self?.closeAIPanel() }) else { return }
+      aiPanel = panel
       panel.setStyle(appearance.candidateBarStyle)
       showKeysOverlay(panel)
     case .voice:

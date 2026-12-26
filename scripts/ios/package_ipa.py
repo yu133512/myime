@@ -19,6 +19,7 @@ KEYBOARD_ID = "app.myime.ios.keyboard"
 VOICE_RESOURCE_SIZES = {"model.int8.onnx": (25_000_000, 28_000_000), "tokens.txt": (10_000, 18_000)}
 STATIC_FRAMEWORKS = ("SherpaOnnxC", "onnxruntime")
 ENTITLEMENTS = {"com.apple.security.application-groups": ["group.app.myime"]}
+AI_PROMPTS = "HamsterKit_HamsterKit.bundle/AIPrompts/prompts.json"
 
 
 def load_plist(path):
@@ -140,6 +141,17 @@ def validate_voice_resources(archive, app_prefix, keyboard_prefix):
         raise ValueError("Main app is missing offline speech model resources")
 
 
+def validate_ai_resources(archive, app_prefix, keyboard_prefix):
+    expected = (ROOT / "shared/ai/prompts.json").read_bytes()
+    for prefix in (app_prefix, keyboard_prefix):
+        name = prefix + AI_PROMPTS
+        entries = [entry for entry in archive.infolist() if entry.filename == name]
+        if len(entries) != 1 or not stat.S_ISREG(entries[0].external_attr >> 16):
+            raise ValueError(f"{name}: expected one regular prompts file in the IPA")
+        if archive.read(entries[0]) != expected:
+            raise ValueError(f"{name}: differs from shared/ai/prompts.json")
+
+
 def validate_zip(ipa, staging, app, keyboard, binaries):
     with zipfile.ZipFile(ipa) as archive:
         bad_entry = archive.testzip()
@@ -147,6 +159,7 @@ def validate_zip(ipa, staging, app, keyboard, binaries):
             raise ValueError(f"{ipa}: corrupt ZIP entry: {bad_entry}")
         app_prefix = app.relative_to(staging).as_posix() + "/"
         keyboard_prefix = keyboard.relative_to(staging).as_posix() + "/"
+        validate_ai_resources(archive, app_prefix, keyboard_prefix)
         validate_voice_resources(archive, app_prefix, keyboard_prefix)
         info = plistlib.loads(archive.read(app_prefix + "Info.plist"))
         microphone = info.get("NSMicrophoneUsageDescription")

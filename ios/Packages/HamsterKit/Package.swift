@@ -24,7 +24,8 @@ let package = Package(
         "ZIPFoundation",
         "Yams",
       ],
-      path: "Sources"),
+      path: "Sources",
+      resources: [.copy("AI/AIPrompts")]),
     .testTarget(
       name: "HamsterKitTests",
       dependencies: ["HamsterKit"],

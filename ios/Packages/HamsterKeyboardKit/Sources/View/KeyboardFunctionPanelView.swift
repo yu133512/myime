@@ -1,3 +1,4 @@
+import HamsterKit
 import UIKit
 
 struct KeyboardFunctionPanelItem: Equatable {
@@ -5,6 +6,7 @@ struct KeyboardFunctionPanelItem: Equatable {
     case settings
     case clipboard
     case voice
+    case ai(AIAction)
     case switchLayout(KeyboardType)
     case toggleTraditional
   }
@@ -24,6 +26,8 @@ struct KeyboardFunctionPanelItem: Equatable {
             detail: isTraditional ? "繁" : "简"),
       .init(action: .clipboard, title: "剪贴板", symbol: "doc.on.clipboard"),
       .init(action: .voice, title: "语音", symbol: "mic.fill"),
+      .init(action: .ai(.polish), title: "AI 润色", symbol: "wand.and.stars"),
+      .init(action: .ai(.reply), title: "AI 回复", symbol: "bubble.left.and.bubble.right"),
     ]
   }
 }
@@ -52,13 +56,17 @@ final class KeyboardFunctionPanelView: UIView {
     grid.axis = .vertical
     grid.spacing = 6
     grid.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(grid)
+    let scroll = UIScrollView()
+    scroll.translatesAutoresizingMaskIntoConstraints = false
+    scroll.addSubview(grid)
+    addSubview(scroll)
 
-    let columns = 5
+    let columns = 4
     for start in stride(from: 0, to: items.count, by: columns) {
       let row = UIStackView()
       row.spacing = 6
       row.distribution = .fillEqually
+      row.heightAnchor.constraint(greaterThanOrEqualToConstant: 58).isActive = true
       for item in items[start..<min(start + columns, items.count)] {
         let button = UIButton(type: .system)
         var configuration = UIButton.Configuration.filled()
@@ -81,16 +89,24 @@ final class KeyboardFunctionPanelView: UIView {
         row.addArrangedSubview(button)
         itemButtons.append(button)
       }
+      while row.arrangedSubviews.count < columns {
+        row.addArrangedSubview(UIView())
+      }
       grid.addArrangedSubview(row)
     }
 
     NSLayoutConstraint.activate([
       returnButton.topAnchor.constraint(equalTo: topAnchor, constant: 3),
       returnButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3),
-      grid.topAnchor.constraint(equalTo: returnButton.bottomAnchor, constant: 6),
-      grid.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3),
-      grid.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3),
-      grid.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -3),
+      scroll.topAnchor.constraint(equalTo: returnButton.bottomAnchor, constant: 6),
+      scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+      scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+      scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+      grid.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+      grid.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 3),
+      grid.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -3),
+      grid.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -3),
+      grid.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -6),
     ])
   }
 

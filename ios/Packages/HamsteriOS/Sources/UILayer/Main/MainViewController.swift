@@ -73,6 +73,7 @@ open class MainViewController: UISplitViewController {
 
   private var didAppear = false
   private var pendingVoiceRoute: Bool?
+  private var pendingAIRoute = false
   private var subscriptions = Set<AnyCancellable>()
 
   init(mainViewModel: MainViewModel, subViewControllerFactory: SubViewControllerFactory) {
@@ -104,6 +105,7 @@ extension MainViewController {
   override open func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     didAppear = true
+    if pendingAIRoute { showAIPage() }
     if let fromKeyboard = pendingVoiceRoute {
       pendingVoiceRoute = nil
       showVoicePage(fromKeyboard: fromKeyboard)
@@ -161,6 +163,8 @@ extension MainViewController {
       presentUploadInputSchemaViewController()
     case .voice:
       showVoicePage(fromKeyboard: false)
+    case .ai:
+      showAIPage()
     case .clipboard:
       presentViewController(ClipboardHistoryViewController())
     case .keyboardSettings:
@@ -180,6 +184,15 @@ extension MainViewController {
     default:
       return
     }
+  }
+
+  public func showAIPage() {
+    guard didAppear else {
+      pendingAIRoute = true
+      return
+    }
+    pendingAIRoute = false
+    presentViewController(AISettingsViewController())
   }
 
   public func showVoicePage(fromKeyboard: Bool) {

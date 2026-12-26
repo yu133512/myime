@@ -109,15 +109,15 @@ final class NineGridLayoutTests: XCTestCase {
     XCTAssertEqual(context.selectKeyboard, .chinese(.lowercased))
   }
 
-  func testFunctionPanelContainsClipboardAndVoiceForEachLayout() {
+  func testFunctionPanelContainsClipboardVoiceAndAIForEachLayout() {
     let nine = KeyboardFunctionPanelItem.items(for: .chineseNineGrid, isTraditional: false)
-    XCTAssertEqual(nine.map(\.title), ["设置", "切换到 26 键", "简繁切换", "剪贴板", "语音"])
-    XCTAssertEqual(nine.map(\.action), [.settings, .switchLayout(.chinese(.lowercased)), .toggleTraditional, .clipboard, .voice])
+    XCTAssertEqual(nine.map(\.title), ["设置", "切换到 26 键", "简繁切换", "剪贴板", "语音", "AI 润色", "AI 回复"])
+    XCTAssertEqual(nine.map(\.action), [.settings, .switchLayout(.chinese(.lowercased)), .toggleTraditional, .clipboard, .voice, .ai(.polish), .ai(.reply)])
     XCTAssertEqual(nine.first { $0.action == .toggleTraditional }?.detail, "简")
 
     let full = KeyboardFunctionPanelItem.items(for: .chinese(.lowercased), isTraditional: true)
-    XCTAssertEqual(full.map(\.title), ["设置", "切换到九键", "简繁切换", "剪贴板", "语音"])
-    XCTAssertEqual(full.map(\.action), [.settings, .switchLayout(.chineseNineGrid), .toggleTraditional, .clipboard, .voice])
+    XCTAssertEqual(full.map(\.title), ["设置", "切换到九键", "简繁切换", "剪贴板", "语音", "AI 润色", "AI 回复"])
+    XCTAssertEqual(full.map(\.action), [.settings, .switchLayout(.chineseNineGrid), .toggleTraditional, .clipboard, .voice, .ai(.polish), .ai(.reply)])
     XCTAssertEqual(full.first { $0.action == .clipboard }?.symbol, "doc.on.clipboard")
     XCTAssertEqual(full.first { $0.action == .voice }?.symbol, "mic.fill")
     XCTAssertEqual(full.first { $0.action == .toggleTraditional }?.detail, "繁")

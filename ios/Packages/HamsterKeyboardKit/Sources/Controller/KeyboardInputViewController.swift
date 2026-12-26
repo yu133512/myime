@@ -43,6 +43,8 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   private weak var voiceMessage: UILabel?
 
   private let clipboardStore = ClipboardHistoryStore()
+  private var aiDocumentID: UUID?
+  private var lastAITextInput: ObjectIdentifier?
   private lazy var clipboardBootTime = ClipboardChangeCursor.currentBootTime()
   private var clipboardPolling: AnyCancellable?
   private var clipboardChanges: AnyCancellable?
@@ -97,6 +99,8 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
 
   override open func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
+    closeAIPanel()
+    lastAITextInput = nil
     voiceVisible = false
     voiceNotification = nil
     voiceMessage?.removeFromSuperview()
@@ -142,6 +146,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     .sink { [weak self] notification in
       guard let self else { return }
       self.voiceHostIsActive = notification.name == .NSExtensionHostDidBecomeActive
+      if !self.voiceHostIsActive { self.closeAIPanel() }
       if self.voiceHostIsActive && self.voiceVisible {
         self.insertVoiceResult()
       }
@@ -323,6 +328,10 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
       )
     }
 
+    keyboardRootView.makeAIPanel = { [weak self] action, onReturn in
+      self?.makeAIPanel(action: action, onReturn: onReturn)
+    }
+    closeAIPanel()
     view.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.removeFromSuperview() }
     keyboardRootView.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(keyboardRootView)
@@ -332,6 +341,96 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
       keyboardRootView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       keyboardRootView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
     ])
+  }
+
+  private func makeAIPanel(action: AIAction, onReturn: @escaping () -> Void) -> KeyboardAIPanel {
+    let document = textDocumentProxy.documentIdentifier
+    aiDocumentID = document
+    return KeyboardAIPanel(
+      action: action,
+      access: { [weak self] in self?.aiAccess(for: document) ?? .inactive },
+      readSource: { [weak self] action in
+        guard let self, self.aiAccess(for: document) == .allowed else { return nil }
+        let proxy = self.textDocumentProxy
+        return KeyboardAISource.choose(for: action, selected: proxy.selectedText,
+                                       before: proxy.documentContextBeforeInput)
+      },
+      history: { [weak self] in
+        guard let self, self.aiAccess(for: document) == .allowed else { return [] }
+        return KeyboardAISource.recentMessages(try? self.clipboardStore.snapshot())
+      },
+      isConfigured: { try AISettingsStore().status().hasKey },
+      perform: { action, text in try await AIClient.shared.perform(action, text: text) },
+      canReplace: { [weak self] source in
+        guard let self, self.aiAccess(for: document) == .allowed else { return false }
+        let proxy = self.textDocumentProxy
+        return source.deletionCount(selected: proxy.selectedText, before: proxy.documentContextBeforeInput) != nil
+      },
+      edit: { [weak self] text, source in
+        self?.applyAIText(text, replacing: source, document: document) ?? .unavailable
+      },
+      openSettings: { [weak self] in
+        self?.closeAIPanel()
+        self?.openUrl(URL(string: AISettingsStore.route))
+      },
+      onReturn: { [weak self] in
+        self?.aiDocumentID = nil
+        onReturn()
+      }
+    )
+  }
+
+  private func aiAccess(for document: UUID) -> KeyboardAIAccess {
+    let proxy = textDocumentProxy
+    return KeyboardAIAccess(
+      isSecure: proxy.isSecureTextEntry == true, hasFullAccess: hasFullAccess,
+      isActive: voiceHostIsActive && viewIfLoaded?.window != nil
+        && aiDocumentID == document && proxy.documentIdentifier == document
+    )
+  }
+
+  private func closeAIPanel() {
+    aiDocumentID = nil
+    viewIfLoaded?.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.closeAIPanel() }
+  }
+
+  private func updateAITarget(_ textInput: UITextInput?) {
+    if let textInput {
+      let identifier = ObjectIdentifier(textInput as AnyObject)
+      if let lastAITextInput, lastAITextInput != identifier { closeAIPanel() }
+      lastAITextInput = identifier
+    }
+    guard let aiDocumentID else { return }
+    if textDocumentProxy.documentIdentifier != aiDocumentID || textDocumentProxy.isSecureTextEntry == true {
+      closeAIPanel()
+    } else {
+      viewIfLoaded?.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.updateAIPanel() }
+    }
+  }
+
+  private func applyAIText(_ text: String, replacing source: KeyboardAISource?,
+                           document: UUID) -> KeyboardAIEditResult {
+    guard aiAccess(for: document) == .allowed else { return .unavailable }
+    if !rimeContext.userInputKey.isEmpty { resetInputEngine() }
+    guard aiAccess(for: document) == .allowed else { return .unavailable }
+    let proxy = textDocumentProxy
+    if let source {
+      guard let count = source.deletionCount(selected: proxy.selectedText,
+                                             before: proxy.documentContextBeforeInput)
+      else { return .sourceChanged }
+      for _ in 0..<count {
+        guard aiAccess(for: document) == .allowed else { return .unavailable }
+        proxy.deleteBackward()
+      }
+    } else if let selected = proxy.selectedText, !selected.isEmpty {
+      // Ask the host to move the cursor, then verify that inserting won't replace a selection.
+      proxy.adjustTextPosition(byCharacterOffset: 1)
+      guard aiAccess(for: document) == .allowed else { return .unavailable }
+      guard proxy.selectedText?.isEmpty != false else { return .selectionActive }
+    }
+    guard aiAccess(for: document) == .allowed else { return .unavailable }
+    proxy.insertText(text)
+    return .applied
   }
 
   deinit {
@@ -643,6 +742,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   /// 当文档中的选择发生变化时，通知输入委托。
   override open func selectionDidChange(_ textInput: UITextInput?) {
     super.selectionDidChange(textInput)
+    updateAITarget(textInput)
     resetAutocomplete()
   }
 
@@ -668,6 +768,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   ///   * textInput: 采用 UITextInput 协议的文档实例。
   override open func textDidChange(_ textInput: UITextInput?) {
     super.textDidChange(textInput)
+    updateAITarget(textInput)
     if textDocumentProxy.isSecureTextEntry == true {
       viewIfLoaded?.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.closeClipboardPanel() }
     }

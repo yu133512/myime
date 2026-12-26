@@ -237,6 +237,87 @@ def check_clipboard_storage_boundary():
     print("Clipboard directory is absent from backup and file server sources")
 
 
+def check_ai_integration():
+    for target in ("Hamster", "HamsterKeyboard"):
+        ats = load_plist(IOS / target / "Info.plist")["NSAppTransportSecurity"]
+        require(ats.get("NSAllowsLocalNetworking") is True
+                and not any(key.startswith("NSAllowsArbitraryLoads") for key in ats),
+                f"{target}: ATS must allow local networking without arbitrary loads")
+
+    packages = IOS / "Packages"
+    kit = packages / "HamsterKit"
+    ai = kit / "Sources/AI"
+    keyboard = packages / "HamsterKeyboardKit/Sources/Controller/KeyboardInputViewController.swift"
+    app = packages / "HamsteriOS/Sources"
+
+    def read(path):
+        return path.read_text(encoding="utf-8-sig")
+
+    shared = ROOT / "shared/ai"
+    bundled = ai / "AIPrompts"
+    expected = {"prompts.json", "cases.json", "README.md"}
+    require({path.name for path in shared.iterdir()} == {path.name for path in bundled.iterdir()} == expected,
+            "Unexpected shared or bundled AI protocol files")
+    for name in sorted(expected):
+        require((shared / name).read_bytes() == (bundled / name).read_bytes(),
+                f"AIPrompts/{name} must match shared/ai/{name} byte for byte")
+    require('.copy("AI/AIPrompts")' in read(kit / "Package.swift")
+            and 'subdirectory: "AIPrompts"' in read(ai / "AIProtocol.swift"),
+            "The HamsterKit resource declaration and lookup must agree")
+
+    store = read(ai / "AISettingsStore.swift")
+    scene = read(IOS / "Hamster/SceneDelegate.swift")
+    require('HamsterConstants.appURL + "/ai"' in store
+            and "openUrl(URL(string: AISettingsStore.route))" in read(keyboard)
+            and scene.count("if openAIURL(url)") == 2
+            and scene.count("subView != .ai") == 2
+            and "url.absoluteString == AISettingsStore.route" in scene
+            and "root.showAIPage()" in scene
+            and "case ai" in read(app / "Model/SettingsSubView.swift")
+            and "presentViewController(AISettingsViewController())" in read(app / "UILayer/Main/MainViewController.swift"),
+            "The /ai route must open settings from both scene entry points")
+
+    # Look for outbound APIs in production Swift, including in the existing file server.
+    download = app / "ViewModel/InputSchema/RemoteResourceDownloadService.swift"
+    network = re.compile(
+        r"\b(?:URLSession\w*|URLRequest|URLProtocol|NSURLConnection|CFNetwork|Alamofire|"
+        r"NWConnection\w*|NWListener|CFHTTP\w*|CFStreamCreatePairWithSocket\w*|WKWebView|WebSocket\w*)\b"
+        r"|\b(?:socket|connect|nw_connection_create|curl_easy_perform)\s*\("
+        r"|\b(?:Data|String)\s*\(\s*contentsOf\s*:\s*URL\s*\(\s*string\s*:"
+    )
+    for path in IOS.rglob("*.swift"):
+        relative = path.relative_to(IOS)
+        if path == download or ai in path.parents or {"Tests", ".build", "build"} & set(relative.parts):
+            continue
+        match = network.search(read(path))
+        require(not match, f"{relative}: unexpected outbound network API {match and match[0]}")
+
+    require("containerURL(forSecurityApplicationGroupIdentifier: HamsterConstants.appGroupName)" in store
+            and 'appendingPathComponent("AI", isDirectory: true)' in store
+            and 'appendingPathComponent("settings.json")' in store
+            and "isExcludedFromBackup = true" in store and "options: .atomic" in store
+            and "UserDefaults" not in store, "AI settings must be private App Group files excluded from backups")
+    require(not re.search(r"\bflock\b|request\.lock", store + read(ai / "AIClient.swift")),
+            "AI requests and settings must not take App Group file locks")
+    storage = read(kit / "Sources/Extensions/FileManager+.swift")
+    require(re.search(r"static var sandboxDirectory:\s*URL\s*\{[^}]*\.url\(for:\s*\.documentDirectory", storage),
+            "The file server root must be the app's Documents directory")
+    upload = app / "ViewModel/UploadInputSchema/UploadInputSchemaViewModel.swift"
+    require(re.findall(r"publicDirectory:\s*([\w.]+)", read(upload)) == ["FileManager.sandboxDirectory"],
+            "The file server must only expose the app's Documents directory")
+    backup = read(app / "ViewModel/Backup/BackupViewModel.swift").split("private func makeBackup()", 1)[1]
+    require(re.findall(r"\bsrc:\s*([\w.]+)", backup)
+            == ["FileManager.sandboxSharedSupportDirectory", "FileManager.sandboxUserDataDirectory"]
+            and "zipItem(at: FileManager.tempBackupDirectory" in backup,
+            "Backup must stage only the approved input directories and existing app configuration")
+    private_ai = re.compile(r'\bAISettings(?:Store|Status)?\b|"/?AI(?:/[^"]*)?"|"settings\.json"')
+    for directory in (packages / "HamsterFileServer/Sources", app / "ViewModel/Backup", app / "UILayer/Backup",
+                      app / "ViewModel/UploadInputSchema", app / "UILayer/UploadInputSchema"):
+        for path in directory.rglob("*.swift"):
+            require(not private_ai.search(read(path)), f"{path.relative_to(ROOT)} references private AI settings")
+    print("AI resource copies, ATS, URL route, network and storage boundaries are valid")
+
+
 def workflow_yaml(path):
     """Read the block mappings, sequences and literal strings used by these workflows."""
     lines = deque()
@@ -344,8 +425,9 @@ def main():
     try:
         check_ios()
         check_clipboard_storage_boundary()
+        check_ai_integration()
         ios = check_workflow(
-            "ios", ["ios/**", "scripts/**"],
+            "ios", ["ios/**", "shared/**", "scripts/**"],
             {name: "macos-15" for name in ("sherpa", "build", "test", "voice-test")},
             {"build": "sherpa", "voice-test": "sherpa"},
         )
