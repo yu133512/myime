@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 APP_ID = "app.myime.ios"
 KEYBOARD_ID = "app.myime.ios.keyboard"
 VOICE_RESOURCE_SIZES = {"model.int8.onnx": (25_000_000, 28_000_000), "tokens.txt": (10_000, 18_000)}
+STATIC_FRAMEWORKS = ("SherpaOnnxC", "onnxruntime")
 ENTITLEMENTS = {"com.apple.security.application-groups": ["group.app.myime"]}
 
 
@@ -75,6 +77,35 @@ def validate_bundle(info, binary, expected_id):
     signed = plistlib.loads(subprocess.check_output(("ldid", "-e", binary)))
     if signed != ENTITLEMENTS:
         raise ValueError(f"{binary}: signed entitlements must contain only the MyIME App Group")
+
+
+def remove_static_framework_stubs(app, binaries):
+    """Drop the placeholder dylibs Xcode embeds for statically linked XCFrameworks."""
+    stubs = [app / "Frameworks" / f"{name}.framework" for name in STATIC_FRAMEWORKS]
+    stubs = [stub for stub in stubs if stub.is_dir()]
+    if not stubs:
+        return
+    others = [path for path in app.rglob("*.framework") if path.is_dir() and path not in stubs]
+    loaders = {*binaries, *(bundle_info(path)[1] for path in others), *app.rglob("*.dylib")}
+    for loader in sorted(loaders):
+        # Dependencies are indented. The first line only repeats the inspected path.
+        output = subprocess.check_output(("xcrun", "otool", "-L", loader), text=True)
+        dependencies = [line for line in output.splitlines() if line[:1].isspace()]
+        for stub in stubs:
+            if any(f"{stub.name}/" in line for line in dependencies):
+                raise ValueError(f"{loader}: loads {stub.name} at run time")
+    for stub in stubs:
+        binary = stub / stub.stem
+        if binary.is_file():
+            # Only stdout: "no symbols" on stderr includes the framework's own name.
+            symbols = subprocess.check_output(("xcrun", "nm", "-a", binary))
+            if b"SherpaOnnxCreate" in symbols or b"OrtGetApiBase" in symbols:
+                raise ValueError(f"{stub}: contains the speech engine instead of a placeholder")
+    for stub in stubs:
+        shutil.rmtree(stub)
+        print(f"Removed unused static framework placeholder: {stub.name}")
+    if not any((app / "Frameworks").iterdir()):
+        (app / "Frameworks").rmdir()
 
 
 def validate_voice_binaries(app, keyboard, keyboard_binary):
@@ -155,6 +186,7 @@ def package(archive, output):
         if keyboard_attrs.get("RequestsOpenAccess") is not True:
             raise ValueError(f"{extensions[0]}: RequestsOpenAccess must be true")
 
+        remove_static_framework_stubs(app, (app_binary, keyboard_binary))
         validate_voice_binaries(app, extensions[0], keyboard_binary)
         sign_libraries(app)
         sign_bundle(keyboard_info, keyboard_binary, ROOT / "ios/HamsterKeyboard/HamsterKeyboard.entitlements")
