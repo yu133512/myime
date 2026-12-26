@@ -19,6 +19,8 @@ public class KeyboardButtonContentView: NibLessView {
   private let keyboardContext: KeyboardContext
   private let rimeContext: RimeContext
   private var oldBounds: CGRect = .zero
+  private let languageLabels: (primary: String, secondary: String)?
+  private let secondaryLanguageLabel = UILabel()
 
   private lazy var spaceContentView: SpaceContentView = {
     let view = SpaceContentView(keyboardContext: keyboardContext, rimeContext: rimeContext, item: item, style: style, spaceText: buttonText)
@@ -37,9 +39,11 @@ public class KeyboardButtonContentView: NibLessView {
 
   private lazy var contentView: UIView = {
     let view: UIView
-    if action == .space {
+    if languageLabels != nil || (action == .space && keyboardContext.keyboardType.isChineseNineGrid) {
+      view = textContentView
+    } else if action == .space {
       view = spaceContentView
-    } else if let image = appearance.buttonImage(for: action), item.key?.label.text.isEmpty ?? true { // 自定义键盘可以为 backspace/shift 设置文本显示
+    } else if appearance.buttonImage(for: action) != nil, item.key?.label.text.isEmpty ?? true { // 自定义键盘可以为 backspace/shift 设置文本显示
       view = imageContentView
     } else {
       view = textContentView
@@ -69,6 +73,7 @@ public class KeyboardButtonContentView: NibLessView {
 
   /// 按钮显示文本
   var buttonText: String {
+    if let languageLabels { return languageLabels.primary }
     if keyboardContext.keyboardType.isCustom, let buttonText = item.key?.label.text, !buttonText.isEmpty {
       return buttonText
     }
@@ -82,6 +87,7 @@ public class KeyboardButtonContentView: NibLessView {
     self.appearance = appearance
     self.keyboardContext = keyboardContext
     self.rimeContext = rimeContext
+    self.languageLabels = keyboardContext.nineGridLanguageLabels(for: item.action)
 
     super.init(frame: .zero)
 
@@ -99,6 +105,12 @@ public class KeyboardButtonContentView: NibLessView {
 
   override public func constructViewHierarchy() {
     addSubview(contentView)
+    if let languageLabels {
+      secondaryLanguageLabel.text = languageLabels.secondary
+      secondaryLanguageLabel.font = .systemFont(ofSize: 10)
+      secondaryLanguageLabel.textAlignment = .center
+      addSubview(secondaryLanguageLabel)
+    }
 
     for swipe in item.swipes {
       if swipe.display, swipe.direction == .up {
@@ -116,6 +128,10 @@ public class KeyboardButtonContentView: NibLessView {
   override public func setupAppearance() {
     upSwipeLabel.textColor = style.swipeForegroundColor
     downSwipeLabel.textColor = style.swipeForegroundColor
+    if languageLabels != nil {
+      textContentView.label.font = .boldSystemFont(ofSize: 17)
+      secondaryLanguageLabel.textColor = style.swipeForegroundColor ?? .secondaryLabel
+    }
   }
 
   override public func layoutSubviews() {
@@ -131,7 +147,13 @@ public class KeyboardButtonContentView: NibLessView {
       return
     }
 
+    if languageLabels != nil {
+      contentView.frame = oldBounds.offsetBy(dx: -5, dy: -4)
+      secondaryLanguageLabel.frame = CGRect(x: oldBounds.midX + 1, y: oldBounds.midY, width: 12, height: 12)
+    }
+
     if keyboardContext.disableSwipeLabel {
+      if languageLabels != nil { return }
       contentView.frame = self.oldBounds
       return
     }
@@ -140,7 +162,15 @@ public class KeyboardButtonContentView: NibLessView {
     let showDownSwipeLabel = downSwipeLabel.superview != nil
 
     // 划动上下布局
-    if keyboardContext.swipeLabelUpAndDownLayout {
+    if languageLabels != nil {
+      upSwipeLabel.frame = CGRect(x: 0, y: 0, width: oldBounds.width, height: 9)
+      downSwipeLabel.frame = CGRect(x: 0, y: oldBounds.height - 9, width: oldBounds.width, height: 9)
+    } else if keyboardContext.keyboardType.isChineseNineGrid {
+      contentView.frame = oldBounds
+      let halfWidth = oldBounds.width / 2
+      upSwipeLabel.frame = CGRect(x: 0, y: 0, width: halfWidth, height: 10)
+      downSwipeLabel.frame = CGRect(x: halfWidth, y: 0, width: halfWidth, height: 10)
+    } else if keyboardContext.swipeLabelUpAndDownLayout {
       // TODO: 不规则上下布局
       if keyboardContext.swipeLabelUpAndDownIrregularLayout {
         if showUpSwipeLabel {
@@ -207,17 +237,22 @@ public class KeyboardButtonContentView: NibLessView {
     }
   }
 
+  func setReturnText(_ text: String) {
+    textContentView.setTextValue(text)
+  }
+
   func setStyle(_ style: KeyboardButtonStyle) {
     self.style = style
-    setupAppearance()
-    if action == .space {
+    if contentView is SpaceContentView {
       spaceContentView.setStyle(style)
-    } else if let image = appearance.buttonImage(for: action) {
-      spaceContentView.setStyle(style)
-      imageContentView.setImage(image)
+    } else if contentView is ImageContentView {
+      if let image = appearance.buttonImage(for: action) {
+        imageContentView.setImage(image)
+      }
       imageContentView.setStyle(style)
     } else {
       textContentView.setStyle(style)
     }
+    setupAppearance()
   }
 }

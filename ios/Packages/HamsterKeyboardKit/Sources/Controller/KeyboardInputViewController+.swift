@@ -71,11 +71,8 @@ public extension KeyboardInputViewController {
   }
 
   func switchTraditionalSimplifiedChinese() {
-    guard let simplifiedModeKey = keyboardContext.hamsterConfiguration?.rime?.keyValueOfSwitchSimplifiedAndTraditional else {
-      Logger.statistics.warning("cannot get keyValueOfSwitchSimplifiedAndTraditional")
-      return
-    }
-
+    guard rimeContext.isRunning else { return }
+    let simplifiedModeKey = keyboardContext.hamsterConfiguration?.rime?.keyValueOfSwitchSimplifiedAndTraditional ?? "traditionalization"
     rimeContext.switchTraditionalSimplifiedChinese(simplifiedModeKey)
   }
 

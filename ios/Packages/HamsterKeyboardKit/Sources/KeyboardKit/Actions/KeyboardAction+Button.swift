@@ -59,9 +59,13 @@ public extension KeyboardAction {
       return char
     case .emoji(let emoji): return emoji.char
     case .emojiCategory(let cat): return cat.fallbackDisplayEmoji.char
-    case .keyboardType(let type): return type.standardButtonText(for: context)
+    case .keyboardType(let type):
+      if context.keyboardType.isChineseNineGrid, type == .classifySymbolic { return "符号" }
+      return type.standardButtonText(for: context)
 //    case .nextLocale: return context.locale.languageCode?.uppercased()
-    case .primary(let type): return type.standardButtonText()
+    case .primary(let type):
+      if context.keyboardType.isChineseNineGrid, type == .next { return "下一项" }
+      return type.standardButtonText()
     case .space:
       // return KKL10n.space.text(for: context)
       return "空格"

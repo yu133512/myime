@@ -44,6 +44,7 @@ public class ChineseNineGridKeyboard: KeyboardTouchView, UICollectionViewDelegat
         snapshot.appendItems(keyboardContext.symbolsOfChineseNineGridKeyboard, toSection: 0)
         $0.apply(snapshot, animatingDifferences: false)
       },
+      rowsPerPage: 4,
       collectionDelegateBuilder: { [unowned self] in self }
     )
     view.translatesAutoresizingMaskIntoConstraints = false
@@ -131,7 +132,7 @@ public class ChineseNineGridKeyboard: KeyboardTouchView, UICollectionViewDelegat
       }
       .store(in: &subscriptions)
 
-    // 屏蔽左侧候选拼音功能
+    // 有组字时，在左栏显示候选拼音。
     rimeContext.userInputKeyPublished
       .receive(on: DispatchQueue.main)
       .sink { [unowned self] in
@@ -142,10 +143,12 @@ public class ChineseNineGridKeyboard: KeyboardTouchView, UICollectionViewDelegat
             pinyinList = candidatePinyinList
           }
         }
+        guard symbolsListView.diffalbeDataSource.snapshot().itemIdentifiers != pinyinList else { return }
         var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
         snapshot.appendSections([0])
         snapshot.appendItems(pinyinList, toSection: 0)
         symbolsListView.diffalbeDataSource.apply(snapshot, animatingDifferences: false)
+        symbolsListView.scrollToStart()
       }
       .store(in: &subscriptions)
   }
@@ -287,6 +290,14 @@ public class ChineseNineGridKeyboard: KeyboardTouchView, UICollectionViewDelegat
     }
 
     NSLayoutConstraint.activate(staticConstraints + dynamicHeightConstraints)
+  }
+
+  func updateReturnKey() {
+    guard let button = keyboardRows[2].last else { return }
+    let action = keyboardLayoutProvider.keyboardReturnAction(for: keyboardContext)
+    guard button.item.action != action else { return }
+    button.item.action = action
+    button.buttonContentView.setReturnText(appearance.buttonText(for: action) ?? "")
   }
 
   override public func layoutSubviews() {

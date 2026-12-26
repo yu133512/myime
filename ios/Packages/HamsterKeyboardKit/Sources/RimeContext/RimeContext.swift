@@ -141,6 +141,7 @@ public extension RimeContext {
   @MainActor
   func reset() {
     self.pageIndex = 0
+    self.rimeContext = nil
     self.userInputKey = ""
     self.selectCandidatePinyin = nil
     self.suggestions.removeAll(keepingCapacity: false)
@@ -489,7 +490,6 @@ public extension RimeContext {
     let hadComposition = previousLayout != nil && (!userInputKey.isEmpty || Rime.shared.status().isComposing)
     if hadComposition {
       resetCommitText()
-      rimeContext = nil
       reset()
     }
     applyKeyboardLayoutSchema(layout)
@@ -592,6 +592,11 @@ public extension RimeContext {
 //      let handled = Rime.shared.setSimplifiedChineseMode(key: simplifiedModeKey, value: (value as NSString).boolValue)
 //      Logger.statistics.info("syncTraditionalSimplifiedChineseMode() set runtime state. key: \(simplifiedModeKey), value: \(value), handled: \(handled)")
     }
+  }
+
+  @MainActor
+  internal var isTraditionalChinese: Bool {
+    isRunning && !isStartingKeyboardEngine && Rime.shared.simplifiedChineseMode(key: simplifiedModeKey)
   }
 
   /// rime 中文简繁状态切换

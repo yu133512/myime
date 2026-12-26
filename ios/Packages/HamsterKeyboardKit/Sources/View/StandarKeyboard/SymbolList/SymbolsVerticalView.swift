@@ -23,7 +23,7 @@ class SymbolsVerticalView: NibLessView {
   private let keyboardContext: KeyboardContext
   private let actionHandler: KeyboardActionHandler
   private let dataBuilder: InitDataBuilder
-  private var oldFrame: CGRect!
+  private let rowsPerPage: Int?
 
   public var diffalbeDataSource: UICollectionViewDiffableDataSource<Int, String> {
     symbolsVerticalListView.diffalbeDataSource
@@ -33,7 +33,7 @@ class SymbolsVerticalView: NibLessView {
 
   /// 符号列表视图
   private lazy var symbolsVerticalListView: SymbolsVerticalListView = {
-    let view = SymbolsVerticalListView(style: style, keyboardContext: keyboardContext, actionHandler: actionHandler, dataBuilder: dataBuilder)
+    let view = SymbolsVerticalListView(style: style, keyboardContext: keyboardContext, actionHandler: actionHandler, dataBuilder: dataBuilder, rowsPerPage: rowsPerPage)
     view.translatesAutoresizingMaskIntoConstraints = false
     view.delegate = collectionDelegateBuilder()
     return view
@@ -46,6 +46,7 @@ class SymbolsVerticalView: NibLessView {
     keyboardContext: KeyboardContext,
     actionHandler: KeyboardActionHandler,
     dataBuilder: @escaping InitDataBuilder,
+    rowsPerPage: Int? = nil,
     collectionDelegateBuilder: @escaping () -> UICollectionViewDelegate
   ) {
     self.style = style
@@ -53,12 +54,11 @@ class SymbolsVerticalView: NibLessView {
     self.actionHandler = actionHandler
     self.dataBuilder = dataBuilder
     self.collectionDelegateBuilder = collectionDelegateBuilder
+    self.rowsPerPage = rowsPerPage
 
     super.init(frame: .zero)
 
     self.shapeLayer = layer as? CAShapeLayer
-
-    self.oldFrame = self.frame
 
     setupView()
     setupAppearance()
@@ -78,13 +78,8 @@ class SymbolsVerticalView: NibLessView {
   }
 
   override func setupAppearance() {
-    if self.oldFrame != self.frame, self.frame != .zero {
-      self.oldFrame = self.frame
-
-      // 底部阴影边框
-      self.shapeLayer.fillColor = style.shadowColor.cgColor
-      self.shapeLayer.path = underPath.cgPath
-    }
+    shapeLayer.fillColor = style.shadowColor.cgColor
+    shapeLayer.path = bounds.isEmpty ? nil : underPath.cgPath
   }
 
   override func layoutSubviews() {
@@ -98,6 +93,10 @@ class SymbolsVerticalView: NibLessView {
     self.symbolsVerticalListView.setStyle(style)
 
     setupAppearance()
+  }
+
+  func scrollToStart() {
+    symbolsVerticalListView.setContentOffset(.zero, animated: false)
   }
 
   /// 底部深色样式路径
@@ -116,15 +115,17 @@ private class SymbolsVerticalListView: UICollectionView {
   private let actionHandler: KeyboardActionHandler
   private let dataBuilder: InitDataBuilder
 
+  private let rowsPerPage: Int?
+
   public var diffalbeDataSource: UICollectionViewDiffableDataSource<Int, String>!
 
   // MARK: - Initialization
 
-  init(style: NonStandardKeyboardStyle, keyboardContext: KeyboardContext, actionHandler: KeyboardActionHandler, dataBuilder: @escaping InitDataBuilder) {
+  init(style: NonStandardKeyboardStyle, keyboardContext: KeyboardContext, actionHandler: KeyboardActionHandler, dataBuilder: @escaping InitDataBuilder, rowsPerPage: Int?) {
     self.style = style
     self.keyboardContext = keyboardContext
     self.actionHandler = actionHandler
-    let layout = UICollectionViewCompositionalLayout(sectionProvider: { _, layoutEnvironment in
+    let listLayout = UICollectionViewCompositionalLayout(sectionProvider: { _, layoutEnvironment in
       var configuration = UICollectionLayoutListConfiguration(appearance: .plain)
       configuration.backgroundColor = .clear
       configuration.separatorConfiguration.color = .secondarySystemFill
@@ -134,16 +135,17 @@ private class SymbolsVerticalListView: UICollectionView {
       return section
     })
     self.dataBuilder = dataBuilder
+    self.rowsPerPage = rowsPerPage
+    let layout: UICollectionViewLayout = rowsPerPage.map { SymbolPageLayout(rowsPerPage: $0) as UICollectionViewLayout } ?? listLayout
 
     super.init(frame: .zero, collectionViewLayout: layout)
+    if rowsPerPage != nil { contentInsetAdjustmentBehavior = .never }
 
     self.diffalbeDataSource = makeDataSource()
     self.showsVerticalScrollIndicator = false
 
     setupAppearance()
-
-    // 圆角样式
-    self.layer.cornerRadius = style.cornerRadius
+    dataBuilder(diffalbeDataSource)
   }
 
   @available(*, unavailable)
@@ -158,13 +160,15 @@ private class SymbolsVerticalListView: UICollectionView {
       self.layer.borderWidth = 1
     }
 
-    dataBuilder(self.diffalbeDataSource)
+    layer.cornerRadius = style.cornerRadius
   }
 
   func setStyle(_ style: NonStandardKeyboardStyle) {
     self.style = style
-
     setupAppearance()
+    var snapshot = diffalbeDataSource.snapshot()
+    snapshot.reconfigureItems(snapshot.itemIdentifiers)
+    diffalbeDataSource.apply(snapshot, animatingDifferences: false)
   }
 
   // MARK: - Functional
@@ -172,6 +176,7 @@ private class SymbolsVerticalListView: UICollectionView {
   func symbolCellRegistration() -> UICollectionView.CellRegistration<SymbolCell, String> {
     UICollectionView.CellRegistration { [unowned self] cell, _, item in
       cell.updateWithSymbol(item, style: style)
+      cell.usesFixedHeight = rowsPerPage != nil
     }
   }
 
@@ -180,5 +185,35 @@ private class SymbolsVerticalListView: UICollectionView {
     return UICollectionViewDiffableDataSource(collectionView: self) { collectionView, indexPath, item in
       collectionView.dequeueConfiguredReusableCell(using: cellRegistration, for: indexPath, item: item)
     }
+  }
+}
+
+/// Divides the visible rail into equally sized rows, leaving additional rows scrollable.
+private final class SymbolPageLayout: UICollectionViewFlowLayout {
+  private let rowsPerPage: Int
+
+  init(rowsPerPage: Int) {
+    self.rowsPerPage = rowsPerPage
+    super.init()
+    minimumLineSpacing = 0
+    minimumInteritemSpacing = 0
+    estimatedItemSize = .zero
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func prepare() {
+    if let size = collectionView?.bounds.size, size.width > 0, size.height > 0 {
+      let size = CGSize(width: size.width, height: size.height / CGFloat(rowsPerPage))
+      if itemSize != size { itemSize = size }
+    }
+    super.prepare()
+  }
+
+  override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+    collectionView?.bounds.size != newBounds.size
   }
 }

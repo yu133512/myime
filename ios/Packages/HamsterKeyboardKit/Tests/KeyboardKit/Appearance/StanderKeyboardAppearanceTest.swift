@@ -41,7 +41,7 @@ final class StanderKeyboardAppearanceTest: XCTestCase {
     context.setKeyboardType(.chineseNineGrid)
     let appearance = StandardKeyboardAppearance(keyboardContext: context)
 
-    for label in ["@/.", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"] {
+    for label in ["@#", "@/.", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"] {
       let action = KeyboardAction.chineseNineGrid(Symbol(char: label))
       XCTAssertEqual(appearance.buttonFontSize(for: action), 17, label)
       XCTAssertEqual(appearance.buttonFontSize(for: Key(action: action)), 17, label)

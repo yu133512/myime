@@ -21,49 +21,37 @@ class KeyboardToolbarView: NibLessView {
   private let appearance: KeyboardAppearance
   private let actionHandler: KeyboardActionHandler
   private let keyboardContext: KeyboardContext
-  private var rimeContext: RimeContext
+  private let rimeContext: RimeContext
   private var style: CandidateBarStyle
   private var userInterfaceStyle: UIUserInterfaceStyle
-  private var oldBounds: CGRect = .zero
   private var subscriptions = Set<AnyCancellable>()
 
-  /// 常用功能项: 仓输入法App
-  lazy var iconButton = makeOpenAppButton(symbol: "r.circle")
+  static let openSettingsAction = KeyboardAction.url(URL(string: "\(HamsterConstants.appURL)/main"), id: "openHamster")
 
-  private lazy var settingsButton = makeOpenAppButton(symbol: "gearshape", accessibilityLabel: "设置")
+  var onToggleFunctions: (() -> Void)?
 
-  private func makeOpenAppButton(symbol: String, accessibilityLabel: String? = nil) -> UIButton {
+  private lazy var functionButton = makeButton(symbol: "command", accessibilityLabel: "功能",
+                                              action: #selector(toggleFunctions))
+  private lazy var iconButton = makeButton(symbol: "r.circle", accessibilityLabel: "打开主应用",
+                                          action: #selector(openHamsterApp))
+  private lazy var dismissKeyboardButton = makeButton(symbol: "chevron.down", accessibilityLabel: "收起键盘",
+                                                     action: #selector(dismissKeyboard))
+
+  private func makeButton(symbol: String, accessibilityLabel: String, action: Selector) -> UIButton {
     let button = UIButton(type: .custom)
     button.translatesAutoresizingMaskIntoConstraints = false
     button.setImage(UIImage(systemName: symbol), for: .normal)
-    button.setPreferredSymbolConfiguration(.init(font: .systemFont(ofSize: 18), scale: .default), forImageIn: .normal)
+    button.setPreferredSymbolConfiguration(.init(font: .systemFont(ofSize: 16, weight: .medium)), forImageIn: .normal)
     button.accessibilityLabel = accessibilityLabel
-    button.addTarget(self, action: #selector(openHamsterAppTouchDownAction(_:)), for: [.touchDown, .touchDragEnter])
-    button.addTarget(self, action: #selector(openHamsterAppTouchUpAction(_:)), for: .touchUpInside)
+    button.addTarget(self, action: #selector(touchDown(_:)), for: [.touchDown, .touchDragEnter])
+    button.addTarget(self, action: action, for: .touchUpInside)
     button.addTarget(self, action: #selector(touchCancel(_:)), for: [.touchCancel, .touchUpOutside, .touchDragExit])
     return button
   }
 
-  /// 解散键盘 Button
-  lazy var dismissKeyboardButton: UIButton = {
-    let button = UIButton(type: .custom)
-    button.translatesAutoresizingMaskIntoConstraints = false
-    button.setImage(UIImage(systemName: "chevron.down.circle"), for: .normal)
-    button.setPreferredSymbolConfiguration(.init(font: .systemFont(ofSize: 18), scale: .default), forImageIn: .normal)
-    button.tintColor = style.toolbarButtonFrontColor
-    button.backgroundColor = style.toolbarButtonBackgroundColor
-    button.addTarget(self, action: #selector(dismissKeyboardTouchDownAction), for: .touchDown)
-    button.addTarget(self, action: #selector(dismissKeyboardTouchUpAction), for: .touchUpInside)
-    button.addTarget(self, action: #selector(touchCancel(_:)), for: [.touchCancel, .touchUpOutside])
-    return button
-  }()
-
-  // TODO: 常用功能栏
-  lazy var commonFunctionBar: UIView = {
-    let view = UIView(frame: .zero)
-    view.translatesAutoresizingMaskIntoConstraints = false
-    return view
-  }()
+  private let commonFunctionBar = UIView()
+  // Additional leading controls can be inserted after the command button.
+  private let leadingControls = UIStackView()
 
   /// 候选文字视图
   lazy var candidateBarView: CandidateBarView = {
@@ -88,7 +76,9 @@ class KeyboardToolbarView: NibLessView {
     super.init(frame: .zero)
 
     setupSubview()
-
+    addSubview(candidateBarView)
+    candidateBarView.fillSuperview()
+    updateCandidateVisibility(inputKeys: rimeContext.userInputKey)
     combine()
   }
 
@@ -101,6 +91,10 @@ class KeyboardToolbarView: NibLessView {
   override func layoutSubviews() {
     super.layoutSubviews()
 
+    for case let button as UIButton in leadingControls.arrangedSubviews + commonFunctionBar.subviews {
+      button.layer.cornerRadius = button.bounds.height / 2
+    }
+
     if userInterfaceStyle != keyboardContext.colorScheme {
       userInterfaceStyle = keyboardContext.colorScheme
       setupAppearance()
@@ -110,11 +104,17 @@ class KeyboardToolbarView: NibLessView {
 
   override func constructViewHierarchy() {
     addSubview(commonFunctionBar)
+    commonFunctionBar.fillSuperview()
+    commonFunctionBar.addSubview(leadingControls)
+    leadingControls.translatesAutoresizingMaskIntoConstraints = false
+    leadingControls.alignment = .center
+    leadingControls.spacing = 6
+
     if keyboardContext.displaySettingsButton {
-      commonFunctionBar.addSubview(settingsButton)
+      leadingControls.addArrangedSubview(functionButton)
     }
     if keyboardContext.displayAppIconButton {
-      commonFunctionBar.addSubview(iconButton)
+      leadingControls.addArrangedSubview(iconButton)
     }
     if keyboardContext.displayKeyboardDismissButton {
       commonFunctionBar.addSubview(dismissKeyboardButton)
@@ -122,40 +122,28 @@ class KeyboardToolbarView: NibLessView {
   }
 
   override func activateViewConstraints() {
-    var constraints: [NSLayoutConstraint] = [
-      commonFunctionBar.topAnchor.constraint(equalTo: topAnchor),
-      commonFunctionBar.bottomAnchor.constraint(equalTo: bottomAnchor),
-      commonFunctionBar.leadingAnchor.constraint(equalTo: leadingAnchor),
-      commonFunctionBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+    var constraints = [
+      leadingControls.leadingAnchor.constraint(equalTo: commonFunctionBar.leadingAnchor, constant: 3),
+      leadingControls.topAnchor.constraint(equalTo: commonFunctionBar.topAnchor),
+      leadingControls.bottomAnchor.constraint(equalTo: commonFunctionBar.bottomAnchor),
     ]
-
-    var nextLeading = commonFunctionBar.leadingAnchor
-    if keyboardContext.displaySettingsButton {
-      constraints.append(settingsButton.leadingAnchor.constraint(equalTo: nextLeading))
-      nextLeading = settingsButton.trailingAnchor
-    }
-    if keyboardContext.displayAppIconButton {
-      constraints.append(iconButton.leadingAnchor.constraint(equalTo: nextLeading))
-      nextLeading = iconButton.trailingAnchor
-    }
-
+    var buttons = leadingControls.arrangedSubviews
     if keyboardContext.displayKeyboardDismissButton {
+      buttons.append(dismissKeyboardButton)
       constraints += [
-        dismissKeyboardButton.leadingAnchor.constraint(greaterThanOrEqualTo: nextLeading),
-        dismissKeyboardButton.trailingAnchor.constraint(equalTo: commonFunctionBar.trailingAnchor),
+        dismissKeyboardButton.leadingAnchor.constraint(greaterThanOrEqualTo: leadingControls.trailingAnchor, constant: 6),
+        dismissKeyboardButton.trailingAnchor.constraint(equalTo: commonFunctionBar.trailingAnchor, constant: -3),
+        dismissKeyboardButton.centerYAnchor.constraint(equalTo: commonFunctionBar.centerYAnchor),
       ]
-    } else {
-      constraints.append(commonFunctionBar.trailingAnchor.constraint(greaterThanOrEqualTo: nextLeading))
     }
 
-    for button in commonFunctionBar.subviews {
-      let fullHeight = button.heightAnchor.constraint(equalTo: commonFunctionBar.heightAnchor)
-      fullHeight.priority = .defaultHigh
+    for button in buttons {
+      let diameter = button.heightAnchor.constraint(equalToConstant: 32)
+      diameter.priority = .defaultHigh
       constraints += [
-        fullHeight,
+        diameter,
         button.heightAnchor.constraint(lessThanOrEqualTo: commonFunctionBar.heightAnchor),
         button.widthAnchor.constraint(equalTo: button.heightAnchor),
-        button.centerYAnchor.constraint(equalTo: commonFunctionBar.centerYAnchor),
       ]
     }
 
@@ -164,7 +152,7 @@ class KeyboardToolbarView: NibLessView {
 
   override func setupAppearance() {
     self.style = appearance.candidateBarStyle
-    for case let button as UIButton in commonFunctionBar.subviews {
+    for case let button as UIButton in leadingControls.arrangedSubviews + commonFunctionBar.subviews {
       button.tintColor = style.toolbarButtonFrontColor
       button.backgroundColor = style.toolbarButtonBackgroundColor
     }
@@ -173,50 +161,38 @@ class KeyboardToolbarView: NibLessView {
   func combine() {
     rimeContext.userInputKeyPublished
       .receive(on: DispatchQueue.main)
-      .sink { [weak self] in
-        guard let self = self else { return }
-        let isEmpty = $0.isEmpty
-        self.commonFunctionBar.isHidden = !isEmpty
-        self.candidateBarView.isHidden = isEmpty
-
-        if self.candidateBarView.superview == nil {
-          candidateBarView.setStyle(self.style)
-          addSubview(candidateBarView)
-          candidateBarView.fillSuperview()
-        }
-
-        // 检测是否启用内嵌编码
-        guard !keyboardContext.enableEmbeddedInputMode else { return }
-        if self.keyboardContext.keyboardType.isChineseNineGrid {
-          // Debug
-          // self.phoneticArea.text = inputKeys + " | " + self.rimeContext.t9UserInputKey
-          candidateBarView.phoneticLabel.text = self.rimeContext.t9UserInputKey
-        } else {
-          candidateBarView.phoneticLabel.text = $0
-        }
-      }
+      .sink { [weak self] in self?.updateCandidateVisibility(inputKeys: $0) }
       .store(in: &subscriptions)
   }
 
-  @objc func dismissKeyboardTouchDownAction() {
-    dismissKeyboardButton.backgroundColor = style.toolbarButtonPressedBackgroundColor
+  private func updateCandidateVisibility(inputKeys: String) {
+    commonFunctionBar.isHidden = !inputKeys.isEmpty
+    candidateBarView.isHidden = inputKeys.isEmpty
+
+    guard !inputKeys.isEmpty, !keyboardContext.enableEmbeddedInputMode else { return }
+    candidateBarView.phoneticLabel.text = keyboardContext.keyboardType.isChineseNineGrid ? rimeContext.t9UserInputKey : inputKeys
   }
 
-  @objc func dismissKeyboardTouchUpAction() {
-    dismissKeyboardButton.backgroundColor = style.toolbarButtonBackgroundColor
+  @objc private func toggleFunctions(_ button: UIButton) {
+    touchCancel(button)
+    onToggleFunctions?()
+  }
+
+  @objc private func dismissKeyboard(_ button: UIButton) {
+    touchCancel(button)
     actionHandler.handle(.release, on: .dismissKeyboard)
   }
 
-  @objc func openHamsterAppTouchDownAction(_ button: UIButton) {
+  @objc private func openHamsterApp(_ button: UIButton) {
+    touchCancel(button)
+    actionHandler.handle(.release, on: Self.openSettingsAction)
+  }
+
+  @objc private func touchDown(_ button: UIButton) {
     button.backgroundColor = style.toolbarButtonPressedBackgroundColor
   }
 
-  @objc func openHamsterAppTouchUpAction(_ button: UIButton) {
-    button.backgroundColor = style.toolbarButtonBackgroundColor
-    actionHandler.handle(.release, on: .url(URL(string: "\(HamsterConstants.appURL)/main"), id: "openHamster"))
-  }
-
-  @objc func touchCancel(_ button: UIButton) {
+  @objc private func touchCancel(_ button: UIButton) {
     button.backgroundColor = style.toolbarButtonBackgroundColor
   }
 }

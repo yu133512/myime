@@ -126,26 +126,7 @@ public extension KeyboardAction {
     case .symbolOfDark(let symbol): return { $0?.insertSymbol(symbol) }
     case .shortCommand(let command): return { $0?.tryHandleShortcutCommand(command) }
     case .chineseNineGrid(let symbol): return {
-        var char = symbol.char
-        // 将 ADGJMPTW 转 23456789
-        switch char {
-        case "@/.": char = "@"
-        case "ABC": char = "2"
-        case "DEF": char = "3"
-        case "GHI": char = "4"
-        case "JKL": char = "5"
-        case "MNO": char = "6"
-        case "PQRS": char = "7"
-        case "TUV": char = "8"
-        case "WXYZ": char = "9"
-        default:
-          if let first = char.first {
-            char = String(first)
-          } else {
-            char = ""
-          }
-        }
-        $0?.insertText(char)
+        $0?.insertText(Self.nineGridInput(for: symbol.char))
       }
     case .dismissKeyboard: return { $0?.dismissKeyboard() }
     case .emoji(let emoji): return { $0?.insertText(emoji.char) }
@@ -205,26 +186,7 @@ public extension KeyboardAction {
     case .symbolOfDark(let symbol): return { $0?.insertSymbol(symbol) }
     case .shortCommand(let command): return { $0?.tryHandleShortcutCommand(command) }
     case .chineseNineGrid(let symbol): return {
-        var char = symbol.char
-        // 将 ADGJMPTW 转 23456789
-        switch char {
-        case "@/.": char = "@"
-        case "ABC": char = "2"
-        case "DEF": char = "3"
-        case "GHI": char = "4"
-        case "JKL": char = "5"
-        case "MNO": char = "6"
-        case "PQRS": char = "7"
-        case "TUV": char = "8"
-        case "WXYZ": char = "9"
-        default:
-          if let first = char.first {
-            char = String(first)
-          } else {
-            char = ""
-          }
-        }
-        $0?.insertText(char)
+        $0?.insertText(Self.nineGridInput(for: symbol.char))
       }
     case .dismissKeyboard: return { $0?.dismissKeyboard() }
     case .emoji(let emoji): return { $0?.insertSymbol(Symbol(char: emoji.char)) }
@@ -247,6 +209,23 @@ public extension KeyboardAction {
     case .cleanSpellingArea: return { $0?.resetInputEngine() }
     case .delimiter: return { $0?.insertText("'") }
     default: return nil
+    }
+  }
+}
+
+extension KeyboardAction {
+  static func nineGridInput(for label: String) -> String {
+    switch label {
+    case "@#", "@/.": return "@"
+    case "ABC": return "2"
+    case "DEF": return "3"
+    case "GHI": return "4"
+    case "JKL": return "5"
+    case "MNO": return "6"
+    case "PQRS": return "7"
+    case "TUV": return "8"
+    case "WXYZ": return "9"
+    default: return label.first.map { String($0) } ?? ""
     }
   }
 }

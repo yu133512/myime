@@ -8,6 +8,27 @@
 
 import UIKit
 
+extension KeyboardType {
+  var nineGridLanguageLabels: (primary: String, secondary: String)? {
+    switch self {
+    case .chineseNineGrid: return ("中", "英")
+    case .alphabetic: return ("英", "中")
+    default: return nil
+    }
+  }
+}
+
+extension KeyboardContext {
+  func nineGridLanguageLabels(for action: KeyboardAction) -> (primary: String, secondary: String)? {
+    switch (keyboardType, action) {
+    case (.chineseNineGrid, .keyboardType(.alphabetic)), (.alphabetic, .keyboardType(.chineseNineGrid)):
+      return keyboardType.nineGridLanguageLabels
+    default:
+      return nil
+    }
+  }
+}
+
 public extension KeyboardType {
   /**
    The keyboard type's standard button image.

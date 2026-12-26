@@ -29,6 +29,28 @@ class SymbolCell: UICollectionViewListCell {
   public var symbol: String? = nil
   private var style: NonStandardKeyboardStyle? = nil
 
+  var usesFixedHeight = false {
+    didSet {
+      guard oldValue != usesFixedHeight else { return }
+      verticalPadding.forEach { $0.isActive = !usesFixedHeight }
+      divider.isHidden = !usesFixedHeight
+    }
+  }
+
+  private lazy var verticalPadding = [
+    symbolLabel.topAnchor.constraint(equalToSystemSpacingBelow: contentView.topAnchor, multiplier: 1),
+    contentView.bottomAnchor.constraint(equalToSystemSpacingBelow: symbolLabel.bottomAnchor, multiplier: 1),
+  ]
+
+  private let divider: UIView = {
+    let view = UIView()
+    view.backgroundColor = .separator
+    view.isHidden = true
+    view.isUserInteractionEnabled = false
+    view.translatesAutoresizingMaskIntoConstraints = false
+    return view
+  }()
+
   var symbolLabel: UILabel = {
     let label = UILabel()
     label.textAlignment = .center
@@ -61,12 +83,16 @@ class SymbolCell: UICollectionViewListCell {
 
   func constructViewHierarchy() {
     contentView.addSubview(symbolLabel)
+    contentView.addSubview(divider)
   }
 
   func activateViewConstraints() {
-    NSLayoutConstraint.activate([
-      symbolLabel.topAnchor.constraint(equalToSystemSpacingBelow: contentView.topAnchor, multiplier: 1.0),
-      contentView.bottomAnchor.constraint(equalToSystemSpacingBelow: symbolLabel.bottomAnchor, multiplier: 1.0),
+    NSLayoutConstraint.activate(verticalPadding + [
+      symbolLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+      divider.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+      divider.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+      divider.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+      divider.heightAnchor.constraint(equalToConstant: 0.5),
       symbolLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       symbolLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
       separatorLayoutGuide.leadingAnchor.constraint(equalTo: leadingAnchor)

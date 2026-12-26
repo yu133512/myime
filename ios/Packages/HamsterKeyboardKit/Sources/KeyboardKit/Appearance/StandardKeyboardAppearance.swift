@@ -66,6 +66,8 @@ open class StandardKeyboardAppearance: KeyboardAppearance {
     // 开启键盘配色
     if let hamsterColor = hamsterColor() {
       style.backgroundColor = hamsterColor.backColor
+    } else if keyboardContext.keyboardType.isChineseNineGrid {
+      style.backgroundColor = hamsterUIColor.standardKeyboardBackground.resolvedColor(with: keyboardContext.traitCollection)
     }
 
     return style
@@ -80,9 +82,9 @@ open class StandardKeyboardAppearance: KeyboardAppearance {
     if let hamsterColor = hamsterColor() {
       return NonStandardKeyboardStyle(
         backgroundColor: hamsterColor.buttonBackColor,
-        pressedBackgroundColor: pressedBackgroundColor,
+        pressedBackgroundColor: keyboardContext.keyboardType.isChineseNineGrid ? hamsterColor.buttonPressedBackColor : pressedBackgroundColor,
         foregroundColor: hamsterColor.buttonFrontColor,
-        pressedForegroundColor: foregroundColor,
+        pressedForegroundColor: keyboardContext.keyboardType.isChineseNineGrid ? hamsterColor.buttonPressedFrontColor : foregroundColor,
         borderColor: hamsterColor.borderColor,
         shadowColor: hamsterUIColor.standardButtonShadow,
         cornerRadius: hamsterColor.cornerRadius
@@ -96,8 +98,8 @@ open class StandardKeyboardAppearance: KeyboardAppearance {
       foregroundColor: foregroundColor,
       pressedForegroundColor: foregroundColor,
       borderColor: .clear,
-      shadowColor: hamsterUIColor.standardButtonShadow,
-      cornerRadius: keyboardLayoutConfiguration.buttonCornerRadius
+      shadowColor: nineGridLightShadow ?? hamsterUIColor.standardButtonShadow,
+      cornerRadius: keyboardContext.keyboardType.isChineseNineGrid ? 6 : keyboardLayoutConfiguration.buttonCornerRadius
     )
   }
 
@@ -228,7 +230,7 @@ open class StandardKeyboardAppearance: KeyboardAppearance {
         candidateTextFont: candidateTextFont,
         candidateCommentFont: candidateCommentFont,
         toolbarButtonFrontColor: hamsterColor.buttonFrontColor,
-        toolbarButtonBackgroundColor: .clear,
+        toolbarButtonBackgroundColor: hamsterColor.buttonBackColor,
         toolbarButtonPressedBackgroundColor: hamsterColor.buttonPressedBackColor
       )
     }
@@ -248,8 +250,8 @@ open class StandardKeyboardAppearance: KeyboardAppearance {
       candidateTextFont: candidateTextFont,
       candidateCommentFont: candidateCommentFont,
       toolbarButtonFrontColor: .secondaryLabel,
-      toolbarButtonBackgroundColor: .clear,
-      toolbarButtonPressedBackgroundColor: .secondarySystemFill
+      toolbarButtonBackgroundColor: hamsterUIColor.standardButtonBackground(for: keyboardContext),
+      toolbarButtonPressedBackgroundColor: .tertiarySystemFill
     )
   }
 
@@ -407,7 +409,7 @@ open class StandardKeyboardAppearance: KeyboardAppearance {
   ///
   /// 用于特定操作的圆角半径。
   open func buttonCornerRadius(for action: KeyboardAction) -> CGFloat {
-    keyboardLayoutConfiguration.buttonCornerRadius
+    keyboardContext.keyboardType.isChineseNineGrid ? 6 : keyboardLayoutConfiguration.buttonCornerRadius
   }
 
   open func buttonCornerRadius(for action: KeyboardAction, hamsterColor: HamsterKeyboardColor) -> CGFloat {
@@ -580,7 +582,13 @@ open class StandardKeyboardAppearance: KeyboardAppearance {
   /// The shadow style to use for a certain action.
   ///
   /// 用于特定操作的按键阴影样式。
+  private var nineGridLightShadow: UIColor? {
+    guard keyboardContext.keyboardType.isChineseNineGrid, !keyboardContext.hasDarkColorScheme else { return nil }
+    return hamsterUIColor.standardButtonShadow.withAlphaComponent(0.18)
+  }
+
   open func buttonShadowStyle(for action: KeyboardAction) -> KeyboardButtonShadowStyle {
+    if let shadow = nineGridLightShadow { return KeyboardButtonShadowStyle(color: shadow, size: 1) }
     switch action {
     case .characterMargin: return .noShadow
     case .emoji, .emojiCategory: return .noShadow
@@ -627,6 +635,15 @@ extension KeyboardAction {
 
   /// 按键空闲状态的背景颜色
   func buttonBackgroundColorForIdleState(for context: KeyboardContext) -> UIColor {
+    if context.keyboardType.isChineseNineGrid {
+      switch self {
+      case .keyboardType(.alphabetic), .keyboardType(.numericNineGrid):
+        return HamsterUIColor.shared.standardButtonBackground(for: context)
+      case .primary:
+        return HamsterUIColor.shared.standardDarkButtonBackground(for: context)
+      default: break
+      }
+    }
     // 数字九宫格分类符号按键颜色调整
     if isClassifySymbolicOfLight {
       return HamsterUIColor.shared.standardButtonBackground(for: context)
@@ -642,6 +659,9 @@ extension KeyboardAction {
 
   /// 按键按下状态的背景颜色
   func buttonBackgroundColorForPressedState(for context: KeyboardContext) -> UIColor {
+    if context.keyboardType.isChineseNineGrid, isPrimaryAction {
+      return HamsterUIColor.shared.standardButtonBackground(for: context)
+    }
     // 数字九宫格分类符号按键颜色调整
     if isClassifySymbolicOfLight {
       return context.hasDarkColorScheme ? HamsterUIColor.shared.standardButtonBackground(for: context) : .white
@@ -686,7 +706,7 @@ extension KeyboardAction {
   func buttonForegroundColorForIdleState(for context: KeyboardContext) -> UIColor {
     let standard = HamsterUIColor.shared.standardButtonForeground(for: context)
     if isSystemAction { return standard }
-    if isPrimaryAction { return .white }
+    if isPrimaryAction, !context.keyboardType.isChineseNineGrid { return .white }
     return standard
   }
 

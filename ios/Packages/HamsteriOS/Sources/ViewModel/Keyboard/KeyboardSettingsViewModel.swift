@@ -373,11 +373,16 @@ public class KeyboardSettingsViewModel: ObservableObject, Hashable, Identifiable
 
   public var displayKeyboardDismissButton: Bool {
     get {
-      HamsterAppDependencyContainer.shared.configuration.toolbar?.displayKeyboardDismissButton ?? false
+      HamsterAppDependencyContainer.shared.configuration.toolbar?.isKeyboardDismissButtonVisible ?? true
     }
     set {
-      HamsterAppDependencyContainer.shared.configuration.toolbar?.displayKeyboardDismissButton = newValue
-      HamsterAppDependencyContainer.shared.applicationConfiguration.toolbar?.displayKeyboardDismissButton = newValue
+      let container = HamsterAppDependencyContainer.shared
+      var toolbar = container.configuration.toolbar ?? KeyboardToolbarConfiguration()
+      toolbar.showKeyboardDismissButton = newValue
+      container.configuration.toolbar = toolbar
+      var applicationToolbar = container.applicationConfiguration.toolbar ?? KeyboardToolbarConfiguration()
+      applicationToolbar.showKeyboardDismissButton = newValue
+      container.applicationConfiguration.toolbar = applicationToolbar
     }
   }
 
@@ -939,7 +944,7 @@ public class KeyboardSettingsViewModel: ObservableObject, Hashable, Identifiable
           enableToolbar = $0
         }),
       .init(
-        text: "显示设置按钮",
+        text: "显示功能按钮",
         toggleValue: { [unowned self] in displaySettingsButton },
         toggleHandled: { [unowned self] in
           displaySettingsButton = $0

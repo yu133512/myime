@@ -10,9 +10,7 @@ import UIKit
 /// 中文九宫格布局
 public class ChineseNineGridLayoutProvider: KeyboardLayoutProvider {
   static let actionRows: KeyboardActionRows = [
-    [.chineseNineGrid(Symbol(char: "@/.")), .chineseNineGrid(Symbol(char: "ABC")), .chineseNineGrid(Symbol(char: "DEF")), .backspace],
-    // TODO: 分词
-//    [.delimiter, .chineseNineGrid(Symbol(char: "ABC")), .chineseNineGrid(Symbol(char: "DEF")), .backspace],
+    [.chineseNineGrid(Symbol(char: "@#")), .chineseNineGrid(Symbol(char: "ABC")), .chineseNineGrid(Symbol(char: "DEF")), .backspace],
     [.chineseNineGrid(Symbol(char: "GHI")), .chineseNineGrid(Symbol(char: "JKL")), .chineseNineGrid(Symbol(char: "MNO")), .cleanSpellingArea],
     [.chineseNineGrid(Symbol(char: "PQRS")), .chineseNineGrid(Symbol(char: "TUV")), .chineseNineGrid(Symbol(char: "WXYZ"))],
     [.keyboardType(.classifySymbolic), .keyboardType(.numericNineGrid), .space, .keyboardType(.alphabetic(.lowercased))],
@@ -88,8 +86,11 @@ public class ChineseNineGridLayoutProvider: KeyboardLayoutProvider {
   }
 
   open func itemSwipes(for action: KeyboardAction, row: Int, index: Int, context: KeyboardContext) -> [KeySwipe] {
-    if let swipe = context.keyboardSwipe[context.keyboardType]?[action] {
-      return swipe
+    let swipes = context.keyboardSwipe[context.keyboardType]
+    if let configured = swipes?[action] { return configured }
+    // Preserve old YAML and previously built plist mappings. A new entry takes precedence.
+    if action == .chineseNineGrid(Symbol(char: "@#")) {
+      return swipes?[.chineseNineGrid(Symbol(char: "@/."))] ?? []
     }
     return []
   }
@@ -114,7 +115,7 @@ public class ChineseNineGridLayoutProvider: KeyboardLayoutProvider {
   /// 最后面一行（空格所在行）小的按钮(如 `Return` 键)的宽度。
   /// 注意：当系统为最后一行添加了更多的按键，则会使用此宽度
   open func smallBottomWidth(for context: KeyboardContext) -> KeyboardLayoutItemWidth {
-    .percentage(context.interfaceOrientation.isPortrait ? 0.165 : 0.135)
+    .percentage(context.interfaceOrientation.isPortrait ? 0.182 : 0.135)
   }
 
   /**
@@ -124,6 +125,6 @@ public class ChineseNineGridLayoutProvider: KeyboardLayoutProvider {
    在普通键盘第三行 input 类型按钮的左右两侧，显示的系统按钮（如删除键，Shift键）的布局 item 的宽度
    */
   open func lowerSystemButtonWidth(for context: KeyboardContext) -> KeyboardLayoutItemWidth {
-    return .percentage(0.13)
+    return .percentage(context.interfaceOrientation.isPortrait ? 0.125 : 0.13)
   }
 }

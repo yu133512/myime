@@ -31,6 +31,7 @@ class KeyboardRootView: NibLessView {
   private var rimeContext: RimeContext
 
   private var subscriptions = Set<AnyCancellable>()
+  private var functionPanel: KeyboardFunctionPanelView?
 
   /// 当前键盘类型
   private var currentKeyboardType: KeyboardType
@@ -147,6 +148,7 @@ class KeyboardRootView: NibLessView {
   /// 工具栏
   private lazy var toolbarView: UIView = {
     let view = KeyboardToolbarView(appearance: appearance, actionHandler: actionHandler, keyboardContext: keyboardContext, rimeContext: rimeContext)
+    view.onToggleFunctions = { [weak self] in self?.toggleFunctionPanel() }
     view.translatesAutoresizingMaskIntoConstraints = false
     return view
   }()
@@ -222,7 +224,71 @@ class KeyboardRootView: NibLessView {
 
   override func setupAppearance() {
     backgroundColor = appearance.backgroundStyle.backgroundColor
+    functionPanel?.setStyle(appearance.candidateBarStyle)
     contentMode = .redraw
+  }
+
+  func updateReturnKey() {
+    (primaryKeyboardView as? ChineseNineGridKeyboard)?.updateReturnKey()
+  }
+
+  // MARK: - Function panel
+
+  private func toggleFunctionPanel() {
+    if functionPanel != nil {
+      closeFunctionPanel()
+      return
+    }
+    if !rimeContext.userInputKey.isEmpty {
+      actionHandler.handle(.release, on: .cleanSpellingArea)
+    }
+    keyboardContext.candidatesViewState = .collapse
+    showFunctionPanel()
+  }
+
+  private func showFunctionPanel() {
+    functionPanel?.removeFromSuperview()
+    let activeLayout = keyboardContext.keyboardType
+    let chineseLayout = (activeLayout.isChineseNineGrid || activeLayout.isChinesePrimaryKeyboard)
+      ? activeLayout : keyboardContext.selectKeyboard
+    let items = KeyboardFunctionPanelItem.items(for: chineseLayout, isTraditional: rimeContext.isTraditionalChinese)
+    let panel = KeyboardFunctionPanelView(
+      items: items,
+      onSelect: { [weak self] action in self?.handleFunctionPanelAction(action) },
+      onReturn: { [weak self] in self?.closeFunctionPanel() }
+    )
+    functionPanel = panel
+    primaryKeyboardView.isHidden = true
+    panel.setStyle(appearance.candidateBarStyle)
+    addSubview(panel)
+    NSLayoutConstraint.activate([
+      panel.topAnchor.constraint(equalTo: toolbarView.bottomAnchor),
+      panel.bottomAnchor.constraint(equalTo: bottomAnchor),
+      panel.leadingAnchor.constraint(equalTo: leadingAnchor),
+      panel.trailingAnchor.constraint(equalTo: trailingAnchor),
+    ])
+  }
+
+  private func closeFunctionPanel() {
+    guard let functionPanel else { return }
+    functionPanel.removeFromSuperview()
+    self.functionPanel = nil
+    primaryKeyboardView.isHidden = false
+  }
+
+  private func handleFunctionPanelAction(_ action: KeyboardFunctionPanelItem.Action) {
+    switch action {
+    case .settings:
+      closeFunctionPanel()
+      actionHandler.handle(.release, on: KeyboardToolbarView.openSettingsAction)
+    case .switchLayout(let layout):
+      closeFunctionPanel()
+      keyboardContext.setSessionChineseLayout(layout)
+      actionHandler.handle(.release, on: .keyboardType(layout))
+    case .toggleTraditional:
+      actionHandler.handle(.release, on: .shortCommand(.simplifiedTraditionalSwitch))
+      showFunctionPanel()
+    }
   }
 
   // MARK: - Layout
@@ -297,6 +363,13 @@ class KeyboardRootView: NibLessView {
   func combine() {
     // 在开启工具栏的状态下，根据候选状态调节候选栏区域大小
     if keyboardContext.enableToolbar {
+      rimeContext.userInputKeyPublished
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] keys in
+          if !keys.isEmpty { self?.closeFunctionPanel() }
+        }
+        .store(in: &subscriptions)
+
       keyboardContext.$candidatesViewState
         .receive(on: DispatchQueue.main)
         .sink { [weak self] in
@@ -351,6 +424,8 @@ class KeyboardRootView: NibLessView {
         guard let self = self else { return }
         guard $0 != currentKeyboardType else { return }
         currentKeyboardType = $0
+        closeFunctionPanel()
+        setupAppearance()
 
         Logger.statistics.debug("KeyboardRootView keyboardType combine: \($0.yamlString)")
 
@@ -400,10 +475,11 @@ class KeyboardRootView: NibLessView {
     if candidateViewState.isCollapse() {
       // 键盘显示
       toolbarHeightConstraint?.constant = keyboardContext.heightOfToolbar
-      addSubview(primaryKeyboardView)
+      insertSubview(primaryKeyboardView, at: 0)
       NSLayoutConstraint.deactivate(toolbarExpandDynamicConstraints)
       NSLayoutConstraint.activate(toolbarCollapseDynamicConstraints)
     } else {
+      closeFunctionPanel()
       // 键盘隐藏
       let toolbarHeight = primaryKeyboardView.bounds.height + keyboardContext.heightOfToolbar
       primaryKeyboardView.removeFromSuperview()

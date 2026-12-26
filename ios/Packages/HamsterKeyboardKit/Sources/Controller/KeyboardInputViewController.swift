@@ -75,6 +75,13 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
 //    viewWillHandleDictationResult()
   }
 
+  override open func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    if let layout = keyboardContext.endSessionChineseLayout() {
+      setKeyboardType(layout)
+    }
+  }
+
   override open func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     // Logger.statistics.debug("KeyboardInputViewController: viewDidLayoutSubviews()")
@@ -108,6 +115,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
    */
 
   open func viewWillSetupKeyboard() {
+    keyboardContext.textDocumentProxy = textDocumentProxy
     let keyboardRootView = KeyboardRootView(
       keyboardLayoutProvider: keyboardLayoutProvider,
       appearance: keyboardAppearance,
@@ -118,6 +126,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     )
 
     // 设置键盘的View
+    view.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.removeFromSuperview() }
     keyboardRootView.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(keyboardRootView)
     NSLayoutConstraint.activate([
@@ -451,8 +460,10 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
       keyboardContext.setKeyboardType(.numericNineGrid)
     }
 
-    if keyboardContext.textDocumentProxy === textDocumentProxy { return }
-    keyboardContext.textDocumentProxy = textDocumentProxy
+    if keyboardContext.textDocumentProxy !== textDocumentProxy {
+      keyboardContext.textDocumentProxy = textDocumentProxy
+    }
+    view.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.updateReturnKey() }
   }
 
   /// 当 Document 中的 text 发生变化时，通知输入委托。
@@ -553,8 +564,15 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     //  return
     // }
 
+    if keyboardContext.keyboardType.isChineseNineGrid {
+      if text == "@", rimeContext.userInputKey.isEmpty {
+        insertTextPatch(text)
+        return
+      }
+      guard rimeContext.isRunning else { return }
+    }
+
     // rime 引擎处理
-    if keyboardContext.keyboardType.isChineseNineGrid, !rimeContext.isRunning { return }
     let handled = rimeContext.tryHandleInputText(text)
     if !handled {
       Logger.statistics.error("Rime did not handle keyboard input.")
@@ -604,6 +622,9 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   }
 
   open func resetInputEngine() {
+    if keyboardContext.enableEmbeddedInputMode, !rimeContext.userInputKey.isEmpty {
+      textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
+    }
     rimeContext.reset()
   }
 

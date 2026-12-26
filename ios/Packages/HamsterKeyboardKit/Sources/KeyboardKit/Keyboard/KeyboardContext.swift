@@ -308,11 +308,30 @@ public class KeyboardContext: ObservableObject {
 
   // MARK: - Hamster Configuration
 
-  /// 用户设置的键盘类型
-  lazy var selectKeyboard: KeyboardType = {
+  /// 用户持久化设置的键盘类型。
+  private lazy var configuredKeyboard: KeyboardType = {
     let defaultKeyboard: KeyboardType = .chinese(.lowercased)
     return hamsterConfiguration?.keyboard?.useKeyboardType?.keyboardType ?? defaultKeyboard
   }()
+
+  private var sessionChineseLayout: KeyboardType?
+
+  var selectKeyboard: KeyboardType {
+    sessionChineseLayout ?? configuredKeyboard
+  }
+
+  /// 保持符号、数字和英文键盘的返回目标与本次选择一致。
+  func setSessionChineseLayout(_ layout: KeyboardType) {
+    sessionChineseLayout = layout
+    primaryKeyboardStack.removeAll()
+  }
+
+  func endSessionChineseLayout() -> KeyboardType? {
+    guard sessionChineseLayout != nil else { return nil }
+    sessionChineseLayout = nil
+    primaryKeyboardStack.removeAll()
+    return configuredKeyboard
+  }
 
   /// 是否启用分号键
   lazy var displaySemicolonButton: Bool = hamsterConfiguration?.keyboard?.displaySemicolonButton ?? false
@@ -381,7 +400,7 @@ public class KeyboardContext: ObservableObject {
 
   /// 工具栏键盘 dismiss 按键
   var displayKeyboardDismissButton: Bool {
-    hamsterConfiguration?.toolbar?.displayKeyboardDismissButton ?? false
+    hamsterConfiguration?.toolbar?.isKeyboardDismissButtonVisible ?? true
   }
 
   /// 数字九宫格符号列表
@@ -391,7 +410,7 @@ public class KeyboardContext: ObservableObject {
 
   /// 中文九宫格符号
   var symbolsOfChineseNineGridKeyboard: [String] {
-    hamsterConfiguration?.keyboard?.symbolsOfChineseNineGridKeyboard ?? []
+    hamsterConfiguration?.keyboard?.symbolsOfChineseNineGridKeyboard ?? ["，", "。", "？", "！"]
   }
 
   /// 工具栏高度

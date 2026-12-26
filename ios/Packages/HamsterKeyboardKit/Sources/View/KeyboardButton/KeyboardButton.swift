@@ -198,7 +198,25 @@ public class KeyboardButton: UIControl {
       self.addTarget(self, action: #selector(handleInputModeListFromView(from: with:)), for: .allEvents)
     }
 
+    if item.action == .backspace {
+      isAccessibilityElement = true
+      accessibilityTraits = .button
+      accessibilityLabel = "删除"
+    } else if let labels = keyboardContext.nineGridLanguageLabels(for: item.action) {
+      isAccessibilityElement = true
+      accessibilityTraits = .button
+      accessibilityLabel = "中英切换"
+      accessibilityValue = "当前：" + labels.primary
+    }
+
     setupButtonContentView()
+  }
+
+  override public func accessibilityActivate() -> Bool {
+    guard isAccessibilityElement, accessibilityLabel != nil else { return super.accessibilityActivate() }
+    actionHandler.handle(.press, on: item.action)
+    actionHandler.handle(.release, on: item.action)
+    return true
   }
 
   @available(*, unavailable)
@@ -282,10 +300,10 @@ public class KeyboardButton: UIControl {
 
     // 按钮样式
     buttonContentView.backgroundColor = style.backgroundColor
-    if let color = style.border?.color {
-      buttonContentView.layer.borderColor = color.cgColor
-      buttonContentView.layer.borderWidth = style.border?.size ?? 1
-    }
+    buttonContentView.layer.cornerRadius = style.cornerRadius ?? 0
+    buttonContentView.layer.borderColor = style.border?.color.cgColor
+    buttonContentView.layer.borderWidth = style.border?.size ?? 0
+    underShadowShape.fillColor = normalButtonStyle.shadow?.color.cgColor
 
     if isPressed {
       if enableButtonUnderBorder {
