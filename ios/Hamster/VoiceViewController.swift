@@ -10,7 +10,9 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
   private enum Phase { case idle, starting, recording, finishing, result, denied, failed }
 
   private let store = VoiceTransferStore()
-  private let recorder = VoiceRecorder()
+  private let service = BackgroundVoiceService.shared
+  private let diagnostics = UILabel()
+  private var tryStandby = false
   private var request: UUID?
   private var run = UUID()
   private var work: Task<Void, Never>?
@@ -27,6 +29,8 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
   private lazy var cancelButton = button("取消", action: #selector(cancel))
   private lazy var restartButton = button("开始录音", action: #selector(start))
   private lazy var copyButton = button("复制", action: #selector(copyResult))
+  private lazy var standbyButton = button("待命时长", action: #selector(standbySettings))
+  private lazy var diagnosticsButton = button("复制诊断信息", action: #selector(copyDiagnostics))
   private lazy var settingsButton = button("去设置开启麦克风", action: #selector(openSettings))
 
   override func viewDidLoad() {
@@ -50,7 +54,13 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
     let controls = UIStackView(arrangedSubviews: [cancelButton, restartButton, finishButton, copyButton])
     controls.distribution = .fillEqually
     controls.spacing = 6
-    let stack = UIStackView(arrangedSubviews: [status, transcript, controls, settingsButton])
+    diagnostics.numberOfLines = 0
+    diagnostics.font = .preferredFont(forTextStyle: .footnote)
+    diagnostics.textColor = .secondaryLabel
+    let settings = UIStackView(arrangedSubviews: [standbyButton, diagnosticsButton])
+    settings.distribution = .fillEqually
+    settings.spacing = 6
+    let stack = UIStackView(arrangedSubviews: [status, transcript, controls, settingsButton, diagnostics, settings])
     stack.axis = .vertical
     stack.spacing = 12
     stack.translatesAutoresizingMaskIntoConstraints = false
@@ -63,22 +73,11 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
     ])
 
     observe(UIScene.didActivateNotification) { [weak self] _ in
+      self?.updateDiagnostics()
       self?.startWhenActive()
     }
     observe(UIScene.didEnterBackgroundNotification) { [weak self] _ in
       self?.stopIfActive("录音已停止，点“重说”可重新录音。")
-    }
-    observe(AVAudioSession.interruptionNotification) { [weak self] notice in
-      guard let raw = notice.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-            AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
-      self?.stopIfActive("录音被中断，点“重说”可重新录音。")
-    }
-    observe(AVAudioSession.routeChangeNotification) { [weak self] notice in
-      guard let self, self.phase == .recording,
-            let raw = notice.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-            let reason = AVAudioSession.RouteChangeReason(rawValue: raw),
-            reason != .categoryChange, reason != .unknown else { return }
-      self.stopIfActive("麦克风连接已变化，点“重说”可重新录音。")
     }
     update(.idle, message: "点“开始录音”进行本机语音识别。")
   }
@@ -97,13 +96,14 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
     clearRequest()
   }
 
-  func openVoice(fromKeyboard: Bool) {
+  func openVoice(fromKeyboard: Bool, standby: Bool) {
     let incoming = fromKeyboard ? (try? store.pendingRequest()) : nil
     if request != incoming { clearRequest() }
     abortRecording()
     request = incoming
     openedFromKeyboard = fromKeyboard
     autoStart = fromKeyboard
+    tryStandby = standby
     loadViewIfNeeded()
     transcript.text = ""
     update(.idle, message: "点“开始录音”进行本机语音识别。")
@@ -119,6 +119,7 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
     guard visible else { return }
     autoStart = false
     abortRecording()
+    let standby = tryStandby
     transcript.text = ""
     update(.starting, message: "正在准备录音…")
     let id = run
@@ -127,24 +128,31 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
       let allowed = await VoiceRecorder.requestPermission()
       guard self.run == id else { return }
       guard allowed else {
+        try? self.service.store.record(failure: .init("audio.permission", 1, "需要麦克风权限才能录音。"))
         self.update(.denied, message: "需要麦克风权限才能录音。")
         return
       }
+      self.tryStandby = false
+      if standby, self.service.enterStandby() {
+        self.clearRequest()
+        self.update(.idle, message: "语音已待命。请切回原来的 App，再点键盘上的“点击说话”。")
+        return
+      }
       do {
-        try await self.recorder.start(onPartial: { [weak self] text in
+        try await self.service.startForeground(id, onStarted: {
+          self.update(.recording, message: "正在录音，最长 60 秒。")
+          self.limit = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
+            self?.finish()
+          }
+        }, onPartial: { [weak self] text in
           guard let self, self.run == id, self.phase == .recording else { return }
           self.transcript.text = text
           let end = (text as NSString).length
           self.transcript.scrollRangeToVisible(NSRange(location: end, length: 0))
-        }, onError: { [weak self] in
-          self?.stopIfActive("录音失败，请重说。")
+        }, onError: { [weak self] message in
+          self?.stopIfActive(message)
         })
-        guard self.run == id else { return }
-        self.update(.recording, message: "正在录音，最长 60 秒。")
-        self.limit = Task { [weak self] in
-          do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
-          self?.finish()
-        }
       } catch {
         guard self.run == id else { return }
         self.stopIfActive("语音识别或麦克风暂不可用，请重试。")
@@ -161,7 +169,7 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
     work = Task { [weak self] in
       guard let self else { return }
       do {
-        let text = try await self.recorder.finish()
+        let text = try await self.service.finishForeground(id)
         guard self.run == id else { return }
         self.transcript.text = text
         guard !text.isEmpty else {
@@ -213,12 +221,12 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
   }
 
   private func abortRecording() {
+    service.cancelForeground(run)
     run = UUID()
     work?.cancel()
     work = nil
     limit?.cancel()
     limit = nil
-    recorder.cancel()
   }
 
   private func stopIfActive(_ message: String) {
@@ -230,6 +238,7 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
 
   private func update(_ phase: Phase, message: String) {
     self.phase = phase
+    updateDiagnostics()
     status.text = message
     finishButton.isHidden = phase != .recording
     cancelButton.isHidden = phase != .starting && phase != .recording && phase != .finishing
@@ -239,6 +248,39 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
     settingsButton.isHidden = phase != .denied
     copyButton.isHidden = phase != .result
     copyButton.configuration?.title = "复制"
+  }
+
+  @objc private func standbySettings() {
+    let menu = UIAlertController(title: "待命时长", message: "仅在后台直接启动不可用时使用。待命期间麦克风保持开启，声音会直接丢弃。", preferredStyle: .actionSheet)
+    for option in BackgroundVoiceService.Standby.allCases {
+      menu.addAction(UIAlertAction(title: option.title, style: .default) { [weak self] _ in
+        self?.service.preference = option
+        self?.updateDiagnostics()
+      })
+    }
+    menu.addAction(UIAlertAction(title: "取消", style: .cancel))
+    menu.popoverPresentationController?.sourceView = standbyButton
+    menu.popoverPresentationController?.sourceRect = standbyButton.bounds
+    present(menu, animated: true)
+  }
+
+  private func updateDiagnostics() {
+    let details = try? service.store.diagnostics()
+    let level = details?.level.map { String($0.rawValue) } ?? "尚未确认"
+    let failure = details?.lastFailure.map { "\($0.step)（\($0.code)）" } ?? "无"
+    let permission = VoiceRecorder.hasPermission ? "已授权" : "未授权"
+    let standby = service.onStandby ? "待命中" : "未待命"
+    diagnostics.text = "语音状态 · 最近级别 \(level) · \(standby)\n上次失败 \(failure)\n麦克风 \(permission)"
+    standbyButton.configuration?.title = "待命 · \(service.preference.title)"
+  }
+
+  @objc private func copyDiagnostics() {
+    updateDiagnostics()
+    guard let text = diagnostics.text else { return }
+    UIPasteboard.general.setItems([[
+      UTType.utf8PlainText.identifier: text,
+      ClipboardHistoryStore.transientPasteboardType: Data(),
+    ]], options: [.localOnly: true])
   }
 
   private func button(_ title: String, action: Selector) -> UIButton {

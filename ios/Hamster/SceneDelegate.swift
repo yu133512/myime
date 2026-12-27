@@ -11,10 +11,19 @@ import UIKit
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate, UISceneDelegate {
   var window: UIWindow?
+  private var deferredConnection: UIScene.ConnectionOptions?
+  private var deferredURLs = Set<UIOpenURLContext>()
 
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
-    guard let windowScene = (scene as? UIWindowScene) else { return }
+    guard let windowScene = scene as? UIWindowScene else { return }
+    if UIApplication.shared.applicationState == .background {
+      deferredConnection = connectionOptions
+      return
+    }
+    configureWindow(windowScene, options: connectionOptions)
+  }
 
+  private func configureWindow(_ windowScene: UIWindowScene, options connectionOptions: UIScene.ConnectionOptions) {
     if window == nil {
       let window = UIWindow(windowScene: windowScene)
       let root = HamsterAppDependencyContainer.shared.makeRootController()
@@ -56,6 +65,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UISceneDelegate {
 
   // 通过URL打开App
   func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+    if window == nil, UIApplication.shared.applicationState == .background {
+      deferredURLs.formUnion(URLContexts)
+      return
+    }
     guard let windowScene = (scene as? UIWindowScene) else { return }
 
     if window == nil {
@@ -111,9 +124,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UISceneDelegate {
   }
 
   private func openVoiceURL(_ url: URL) -> Bool {
-    guard url.absoluteString == VoiceTransferStore.route,
+    let standby = url.absoluteString == VoiceSessionStore.standbyRoute
+    guard standby || url.absoluteString == VoiceTransferStore.route,
           let root = window?.rootViewController as? MainViewController else { return false }
-    root.showVoicePage(fromKeyboard: true)
+    root.showVoicePage(fromKeyboard: true, standby: standby)
     return true
   }
 
@@ -125,8 +139,21 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UISceneDelegate {
   }
 
   func sceneDidBecomeActive(_ scene: UIScene) {
-    // Called when the scene has moved from an inactive state to an active state.
-    // Use this method to restart any tasks that were paused (or not yet started) when the scene was inactive.
+    connectDeferred(scene)
+  }
+
+  /// A background voice launch may connect a scene without building its window.
+  private func connectDeferred(_ scene: UIScene) {
+    guard let windowScene = scene as? UIWindowScene else { return }
+    if let connection = deferredConnection {
+      deferredConnection = nil
+      configureWindow(windowScene, options: connection)
+    }
+    if !deferredURLs.isEmpty {
+      let urls = deferredURLs
+      deferredURLs.removeAll()
+      self.scene(scene, openURLContexts: urls)
+    }
   }
 
   /// 应用注册 quick action
@@ -139,8 +166,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UISceneDelegate {
   }
 
   func sceneWillEnterForeground(_ scene: UIScene) {
-    // Called as the scene transitions from the background to the foreground.
-    // Use this method to undo the changes made on entering the background.
+    connectDeferred(scene)
   }
 
   func sceneDidEnterBackground(_ scene: UIScene) {

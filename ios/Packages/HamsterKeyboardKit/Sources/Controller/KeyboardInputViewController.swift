@@ -36,10 +36,7 @@ import UIKit
  您可能会注意到，KeyboardKit 自己的视图使用初始化器参数而非环境对象。这是有意为之，以便更好地传达每个视图的依赖关系。
  */
 open class KeyboardInputViewController: UIInputViewController, KeyboardController {
-  private lazy var voiceStore = VoiceTransferStore()
-  private var voiceNotification: AnyCancellable?
-  private var voiceVisible = false
-  private var voiceHostIsActive = true
+  private lazy var voiceInput = KeyboardVoiceController(keyboard: self)
   private weak var voiceMessage: UILabel?
 
   private let clipboardStore = ClipboardHistoryStore()
@@ -82,7 +79,8 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     keyboardContext.keyboardTypePublished
       .sink { [weak self] layout in
         guard let self else { return }
-        if self.rimeContext.updateKeyboardLayout(layout), self.keyboardContext.enableEmbeddedInputMode {
+        if self.rimeContext.updateKeyboardLayout(layout), self.keyboardContext.enableEmbeddedInputMode,
+           !self.voiceInput.isPresenting {
           self.textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
         }
       }
@@ -109,20 +107,18 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
 
   override open func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
-    voiceHostIsActive = true
     startClipboardCapture()
-    startVoiceDelivery()
+    voiceInput.appear()
 //    viewWillHandleDictationResult()
   }
 
   override open func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
+    voiceInput.disappear()
     rimeVisible = false
     shutdownRIME()
     closeAIPanel()
     lastAITextInput = nil
-    voiceVisible = false
-    voiceNotification = nil
     voiceMessage?.removeFromSuperview()
     clipboardPolling = nil
     clipboardChanges = nil
@@ -165,7 +161,8 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     .receive(on: DispatchQueue.main)
     .sink { [weak self] notification in
       guard let self else { return }
-      self.voiceHostIsActive = notification.name == .NSExtensionHostDidBecomeActive
+      let hostActive = notification.name == .NSExtensionHostDidBecomeActive
+      self.voiceInput.hostActive(hostActive)
       if notification.name == .NSExtensionHostDidEnterBackground {
         self.rimeHostInBackground = true
         self.shutdownRIME()
@@ -173,51 +170,19 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
         self.rimeHostInBackground = false
         if self.rimeVisible { self.setupRIME() }
       }
-      if !self.voiceHostIsActive { self.closeAIPanel() }
-      if self.voiceHostIsActive && self.voiceVisible {
-        self.insertVoiceResult()
-      }
+      if !hostActive { self.closeAIPanel() }
     }
     .store(in: &cancellables)
   }
 
-  private func startVoiceDelivery() {
-    voiceVisible = true
-    guard hasFullAccess else { return }
-    voiceNotification = DarwinNotification.observe(VoiceTransferStore.resultNotification) { [weak self] in
-      self?.insertVoiceResult()
-    }
-    insertVoiceResult()
+  func prepareVoiceDocument() -> Bool {
+    clearStartupInput()
+    guard !rimeContext.userInputKey.isEmpty else { return false }
+    resetInputEngine()
+    return keyboardContext.enableEmbeddedInputMode
   }
 
-  private func insertVoiceResult() {
-    guard voiceVisible, viewIfLoaded?.window != nil,
-          let text = try? KeyboardVoiceTransfer.take(
-            hasFullAccess: hasFullAccess, isSecure: textDocumentProxy.isSecureTextEntry == true,
-            isHostActive: voiceHostIsActive, result: { try voiceStore.takeResult() }
-          ) else { return }
-    if !rimeContext.userInputKey.isEmpty { resetInputEngine() }
-    textDocumentProxy.insertText(text)
-  }
-
-  private func beginVoiceInput() {
-    do {
-      let started = try KeyboardVoiceTransfer.begin(
-        hasFullAccess: hasFullAccess,
-        beforeRequest: { if !rimeContext.userInputKey.isEmpty { resetInputEngine() } },
-        request: { _ = try voiceStore.begin() }
-      )
-      if started {
-        keyboardActionHandler.handle(.release, on: KeyboardToolbarView.openVoiceAction)
-      } else {
-        showVoiceMessage("请在系统设置的键盘页面开启“允许完全访问”，再使用语音输入。")
-      }
-    } catch {
-      showVoiceMessage("暂时无法打开语音输入，请重试。")
-    }
-  }
-
-  private func showVoiceMessage(_ message: String) {
+  func showVoiceMessage(_ message: String) {
     voiceMessage?.removeFromSuperview()
     let label = showKeyboardMessage(message)
     voiceMessage = label
@@ -342,7 +307,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     )
 
     // 设置键盘的View
-    keyboardRootView.onVoice = { [weak self] in self?.beginVoiceInput() }
+    keyboardRootView.onVoice = { [weak self] in self?.voiceInput.start() }
     keyboardRootView.makeClipboardPanel = { [weak self] onReturn in
       guard let self, self.textDocumentProxy.isSecureTextEntry != true else { return nil }
       return KeyboardClipboardPanel(
@@ -768,6 +733,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   /// 当文档中的选择即将发生变化时，通知输入委托。
   override open func selectionWillChange(_ textInput: UITextInput?) {
     super.selectionWillChange(textInput)
+    voiceInput.inputChanged(textInput)
     updateRimeInputTarget(textInput)
     resetAutocomplete()
   }
@@ -775,6 +741,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   /// 当文档中的选择发生变化时，通知输入委托。
   override open func selectionDidChange(_ textInput: UITextInput?) {
     super.selectionDidChange(textInput)
+    voiceInput.inputChanged(textInput, didChange: true)
     updateRimeInputTarget(textInput)
     updateAITarget(textInput)
     resetAutocomplete()
@@ -785,6 +752,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   ///   * textInput: 采用 UITextInput 协议的文档实例。
   override open func textWillChange(_ textInput: UITextInput?) {
     super.textWillChange(textInput)
+    voiceInput.inputChanged(textInput)
     updateRimeInputTarget(textInput)
 
     // fix: 键盘跟随环境显示数字键盘
@@ -803,6 +771,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   ///   * textInput: 采用 UITextInput 协议的文档实例。
   override open func textDidChange(_ textInput: UITextInput?) {
     super.textDidChange(textInput)
+    voiceInput.inputChanged(textInput, didChange: true)
     updateRimeInputTarget(textInput)
     updateAITarget(textInput)
     if textDocumentProxy.isSecureTextEntry == true {
@@ -1334,7 +1303,7 @@ private extension KeyboardInputViewController {
         guard let self = self else { return }
 
         let version = self.inputTargetVersion
-        if let commitText = self.takeRimeCommit() {
+        if let commitText = self.takeRimeCommit(), !self.voiceInput.isPresenting {
           self.textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.001) {
             guard self.isCurrentInputTarget(version: version) else { return }
@@ -1347,7 +1316,7 @@ private extension KeyboardInputViewController {
 
         // 写入 userInputKey
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.001) {
-          guard self.isCurrentInputTarget(version: version),
+          guard self.isCurrentInputTarget(version: version), !self.voiceInput.isPresenting,
                 inputText == self.rimeContext.userInputKey else { return }
           if self.keyboardContext.keyboardType.isChineseNineGrid {
             let t9UserInputKey = self.rimeContext.t9UserInputKey

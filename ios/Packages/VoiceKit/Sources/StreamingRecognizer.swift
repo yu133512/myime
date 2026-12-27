@@ -15,14 +15,19 @@ final class StreamingRecognizer: @unchecked Sendable {
   private var receivedSamples = false
   private var partial = ""
 
+  private var idleSince: TimeInterval?
+
   deinit { releaseHandles() }
 
   // Start/finish enqueue from the caller's main-actor turn before suspending.
   @MainActor
-  func start() async throws {
+  func start(onQueued: @MainActor () -> Void = {}) async throws {
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       queue.async {
-        self.releaseHandles()
+        self.releaseStream()
+        if let idleSince = self.idleSince, ProcessInfo.processInfo.systemUptime - idleSince >= 60 {
+          self.releaseHandles()
+        }
         do {
           try self.load()
           continuation.resume()
@@ -31,6 +36,7 @@ final class StreamingRecognizer: @unchecked Sendable {
           continuation.resume(throwing: error)
         }
       }
+      onQueued()
     }
   }
 
@@ -52,7 +58,7 @@ final class StreamingRecognizer: @unchecked Sendable {
   func finish() async -> String {
     await withCheckedContinuation { continuation in
       queue.async {
-        defer { self.releaseHandles() }
+        defer { self.releaseStream() }
         guard self.receivedSamples, let recognizer = self.recognizer, let stream = self.stream else {
           continuation.resume(returning: "")
           return
@@ -66,6 +72,10 @@ final class StreamingRecognizer: @unchecked Sendable {
   }
 
   func cancel() {
+    queue.async { self.releaseStream() }
+  }
+
+  func unload() {
     queue.async { self.releaseHandles() }
   }
 
@@ -76,9 +86,18 @@ final class StreamingRecognizer: @unchecked Sendable {
   }
 
   private func load() throws {
+    if recognizer == nil { recognizer = try loadModel() }
+    guard let recognizer, let newStream = SherpaOnnxCreateOnlineStream(recognizer) else {
+      throw VoiceError.recognizerUnavailable
+    }
+    stream = newStream
+    idleSince = nil
+  }
+
+  private func loadModel() throws -> OpaquePointer? {
     let model = try Self.modelFile("model.int8", extension: "onnx")
     let tokens = try Self.modelFile("tokens", extension: "txt")
-    recognizer = model.path.withCString { modelPath in
+    return model.path.withCString { modelPath in
       tokens.path.withCString { tokensPath in
         "cpu".withCString { provider in
           "greedy_search".withCString { method in
@@ -97,10 +116,6 @@ final class StreamingRecognizer: @unchecked Sendable {
         }
       }
     }
-    guard let recognizer, let newStream = SherpaOnnxCreateOnlineStream(recognizer) else {
-      throw VoiceError.recognizerUnavailable
-    }
-    stream = newStream
   }
 
   private func accept(_ samples: [Float], stream: OpaquePointer) {
@@ -122,10 +137,16 @@ final class StreamingRecognizer: @unchecked Sendable {
   }
 
   private func releaseHandles() {
-    if let stream { SherpaOnnxDestroyOnlineStream(stream) }
+    releaseStream()
     if let recognizer { SherpaOnnxDestroyOnlineRecognizer(recognizer) }
-    self.stream = nil
     self.recognizer = nil
+    idleSince = nil
+  }
+
+  private func releaseStream() {
+    if let stream { SherpaOnnxDestroyOnlineStream(stream) }
+    self.stream = nil
+    if recognizer != nil, idleSince == nil { idleSince = ProcessInfo.processInfo.systemUptime }
     receivedSamples = false
     partial = ""
   }

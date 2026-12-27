@@ -22,7 +22,15 @@ ROOT = Path(__file__).resolve().parents[2]
 IOS = ROOT / "ios"
 APP_ID = "app.myime.ios"
 KEYBOARD_ID = APP_ID + ".keyboard"
-ENTITLEMENTS = {"com.apple.security.application-groups": ["group.app.myime"]}
+APP_GROUP = {"com.apple.security.application-groups": ["group.app.myime"]}
+ENTITLEMENTS = {
+    APP_ID: {**APP_GROUP, "com.apple.private.mediaexperience.startrecordinginthebackground.allow": True},
+    KEYBOARD_ID: {
+        **APP_GROUP,
+        "com.apple.frontboard.launchapplications": True,
+        "com.apple.security.exception.mach-lookup.global-name": ["com.apple.frontboard.systemappservices"],
+    },
+}
 
 
 def require(condition, message):
@@ -97,8 +105,10 @@ def check_ios():
     }
     require(entitlement_files == {file for _, _, configs in expected.values() for file in configs.values()},
             "Unexpected entitlement files")
-    for file in entitlement_files:
-        require(plists[IOS / file] == ENTITLEMENTS, f"{file}: expected only the MyIME App Group")
+    for _, bundle_id, configs in expected.values():
+        for file in configs.values():
+            require(plistlib.dumps(plists[IOS / file]) == plistlib.dumps(ENTITLEMENTS[bundle_id]),
+                    f"{file}: does not match the exact entitlement allowlist for {bundle_id}")
 
     project = openstep((IOS / "Hamster.xcodeproj/project.pbxproj").read_text(encoding="utf-8"))
     objects = project["objects"]
@@ -131,7 +141,7 @@ def check_ios():
     constants = IOS / "Packages/HamsterKit/Sources/Constants/HamsterConstants.swift"
     values = dict(re.findall(r'^\s+public static let (\w+) = "([^"]+)"$', constants.read_text(encoding="utf-8"), re.M))
     require(values["keyboardBundleID"] == KEYBOARD_ID, "Wrong Swift keyboard bundle ID")
-    require(values["appGroupName"] == ENTITLEMENTS["com.apple.security.application-groups"][0],
+    require(values["appGroupName"] == APP_GROUP["com.apple.security.application-groups"][0],
             "Wrong Swift App Group")
     require(values["appURL"] == "myime://app.myime.ios", "Wrong Swift appURL")
     url = urlsplit(values["appURL"])
@@ -171,10 +181,19 @@ def check_voice_integration(app_info, objects, targets):
     toolbar = (packages / "HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift").read_text(encoding="utf-8")
     require('HamsterConstants.appURL + "/voice"' in store and "VoiceTransferStore.route" in toolbar
             and "VoiceTransferStore.route" in scene and scene.count("if openVoiceURL(url)") == 2
-            and "showVoicePage(fromKeyboard: true)" in scene and "case voice" in views,
+            and "VoiceSessionStore.standbyRoute" in scene
+            and "showVoicePage(fromKeyboard: true, standby: standby)" in scene and "case voice" in views,
             "Voice URL must route from the keyboard through both scene entry points")
     require(bool(app_info.get("NSMicrophoneUsageDescription"))
-            and "audio" not in app_info.get("UIBackgroundModes", []), "Invalid microphone settings")
+            and app_info.get("UIBackgroundModes") == ["audio"], "Invalid microphone or background audio settings")
+    require("UIBackgroundModes" not in load_plist(IOS / "HamsterKeyboard/Info.plist"),
+            "Keyboard extension must not declare background modes")
+    delegate = (IOS / "Hamster/AppDelegete.swift").read_text(encoding="utf-8")
+    require("BackgroundVoiceService.shared.install()" in delegate, "Voice service must start before scene routing")
+    app_sources = {objects[objects[file]["fileRef"]]["path"]
+                   for phase in targets["Hamster"]["buildPhases"] if objects[phase]["isa"] == "PBXSourcesBuildPhase"
+                   for file in objects[phase]["files"]}
+    require("BackgroundVoiceService.swift" in app_sources, "Main app must compile the background voice service")
 
     def package_products(target):
         return {objects[ref]["productName"] for ref in target["packageProductDependencies"]}
@@ -428,9 +447,62 @@ def check_ios_xcodebuild(jobs):
     require("ARCHS=arm64" in args, "iOS archive must set ARCHS=arm64")
 
 
+def check_ipa_voice_permissions():
+    packager = runpy.run_path(str(ROOT / "scripts/ios/package_ipa.py"))
+    validate = packager["validate_bundle"]
+
+    def fake_mach_tool(args, **kwargs):
+        if args[:3] == ("xcrun", "lipo", "-archs"):
+            return "arm64"
+        if args[:2] == ("ldid", "-e"):
+            # The simulated Mach-O contains its entitlement payload directly.
+            return args[-1].read_bytes()
+        raise AssertionError(f"Unexpected tool call: {args!r}")
+
+    relative_bundles = {
+        APP_ID: "Payload/MyIME.app",
+        KEYBOARD_ID: "Payload/MyIME.app/PlugIns/MyIMEKeyboard.appex",
+    }
+    with TemporaryDirectory() as temp:
+        staging = Path(temp)
+        ipa = staging / "test.ipa"
+        for bundle_id, expected in ENTITLEMENTS.items():
+            missing = next(key for key in expected if key not in APP_GROUP)
+            cases = {
+                "exact": expected,
+                "extra": {**expected, "com.example.extra": True},
+                "missing": {key: value for key, value in expected.items() if key != missing},
+                "wrong type": {**expected, missing: 1},
+            }
+            for case, permissions in cases.items():
+                with ZipFile(ipa, "w") as archive:
+                    for identifier, relative in relative_bundles.items():
+                        info = {"CFBundleIdentifier": identifier, "CFBundleExecutable": "Executable",
+                                "MinimumOSVersion": "15.0"}
+                        archive.writestr(f"{relative}/Info.plist", plistlib.dumps(info))
+                        data = permissions if identifier == bundle_id else ENTITLEMENTS[identifier]
+                        archive.writestr(f"{relative}/Executable", plistlib.dumps(data))
+                with ZipFile(ipa) as archive:
+                    archive.extractall(staging)
+                for identifier, relative in relative_bundles.items():
+                    bundle = staging / relative
+                    info, binary = packager["bundle_info"](bundle)
+                    should_pass = case == "exact" or identifier != bundle_id
+                    with patch.object(packager["subprocess"], "check_output", side_effect=fake_mach_tool):
+                        try:
+                            validate(info, binary, identifier)
+                        except ValueError as error:
+                            require(not should_pass and "exact allowlist" in str(error),
+                                    f"{identifier} ({case}): unexpected validation error: {error}")
+                        else:
+                            require(should_pass, f"{identifier}: accepted {case} entitlements")
+    print("Simulated IPA rejected extra, missing and wrong-type entitlements for both targets")
+
+
 def main():
     try:
         check_ios()
+        check_ipa_voice_permissions()
         check_clipboard_storage_boundary()
         check_ai_integration()
         ios = check_workflow(

@@ -24,7 +24,7 @@ protocol SubViewControllerFactory {
 
 @MainActor
 public protocol VoicePageRouting: AnyObject {
-  func openVoice(fromKeyboard: Bool)
+  func openVoice(fromKeyboard: Bool, standby: Bool)
 }
 
 open class MainViewController: UISplitViewController {
@@ -72,7 +72,7 @@ open class MainViewController: UISplitViewController {
   }()
 
   private var didAppear = false
-  private var pendingVoiceRoute: Bool?
+  private var pendingVoiceRoute: (fromKeyboard: Bool, standby: Bool)?
   private var pendingAIRoute = false
   private var subscriptions = Set<AnyCancellable>()
 
@@ -106,9 +106,9 @@ extension MainViewController {
     super.viewDidAppear(animated)
     didAppear = true
     if pendingAIRoute { showAIPage() }
-    if let fromKeyboard = pendingVoiceRoute {
+    if let route = pendingVoiceRoute {
       pendingVoiceRoute = nil
-      showVoicePage(fromKeyboard: fromKeyboard)
+      showVoicePage(fromKeyboard: route.fromKeyboard, standby: route.standby)
     }
   }
 
@@ -197,17 +197,17 @@ extension MainViewController {
     presentViewController(AISettingsViewController())
   }
 
-  public func showVoicePage(fromKeyboard: Bool) {
+  public func showVoicePage(fromKeyboard: Bool, standby: Bool = false) {
     guard didAppear else {
-      pendingVoiceRoute = fromKeyboard
+      pendingVoiceRoute = (fromKeyboard, standby)
       return
     }
     let current = isCollapsed ? primaryNavigationViewController.topViewController
       : secondaryNavigationViewController.topViewController
     if let page = current as? VoicePageRouting {
-      page.openVoice(fromKeyboard: fromKeyboard)
+      page.openVoice(fromKeyboard: fromKeyboard, standby: standby)
     } else if let page = voicePageFactory?() {
-      page.openVoice(fromKeyboard: fromKeyboard)
+      page.openVoice(fromKeyboard: fromKeyboard, standby: standby)
       presentViewController(page)
     }
   }

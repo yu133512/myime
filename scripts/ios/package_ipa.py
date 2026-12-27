@@ -18,7 +18,15 @@ APP_ID = "app.myime.ios"
 KEYBOARD_ID = "app.myime.ios.keyboard"
 VOICE_RESOURCE_SIZES = {"model.int8.onnx": (25_000_000, 28_000_000), "tokens.txt": (10_000, 18_000)}
 STATIC_FRAMEWORKS = ("SherpaOnnxC", "onnxruntime")
-ENTITLEMENTS = {"com.apple.security.application-groups": ["group.app.myime"]}
+APP_GROUP = {"com.apple.security.application-groups": ["group.app.myime"]}
+ENTITLEMENTS = {
+    APP_ID: {**APP_GROUP, "com.apple.private.mediaexperience.startrecordinginthebackground.allow": True},
+    KEYBOARD_ID: {
+        **APP_GROUP,
+        "com.apple.frontboard.launchapplications": True,
+        "com.apple.security.exception.mach-lookup.global-name": ["com.apple.frontboard.systemappservices"],
+    },
+}
 AI_PROMPTS = "HamsterKit_HamsterKit.bundle/AIPrompts/prompts.json"
 
 
@@ -45,9 +53,15 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
+def validate_entitlements(actual, bundle_id, source):
+    expected = ENTITLEMENTS.get(bundle_id)
+    # Serialize both sides to distinguish plist booleans from integers.
+    if expected is None or plistlib.dumps(actual) != plistlib.dumps(expected):
+        raise ValueError(f"{source}: entitlements differ from the exact allowlist for {bundle_id}")
+
+
 def sign_bundle(info, binary, entitlements_path):
-    if load_plist(entitlements_path) != ENTITLEMENTS:
-        raise ValueError(f"{entitlements_path}: expected only the MyIME App Group")
+    validate_entitlements(load_plist(entitlements_path), info["CFBundleIdentifier"], entitlements_path)
     run("ldid", "-I" + info["CFBundleIdentifier"], f"-S{entitlements_path}", binary)
 
 
@@ -76,8 +90,7 @@ def validate_bundle(info, binary, expected_id):
     if archs != ["arm64"]:
         raise ValueError(f"{binary}: expected arm64, got {archs}")
     signed = plistlib.loads(subprocess.check_output(("ldid", "-e", binary)))
-    if signed != ENTITLEMENTS:
-        raise ValueError(f"{binary}: signed entitlements must contain only the MyIME App Group")
+    validate_entitlements(signed, expected_id, binary)
 
 
 def remove_static_framework_stubs(app, binaries):
@@ -165,8 +178,11 @@ def validate_zip(ipa, staging, app, keyboard, binaries):
         microphone = info.get("NSMicrophoneUsageDescription")
         if not isinstance(microphone, str) or not microphone.strip():
             raise ValueError("Main app must declare NSMicrophoneUsageDescription")
-        if "audio" in info.get("UIBackgroundModes", []):
-            raise ValueError("Main app must not enable background audio")
+        if info.get("UIBackgroundModes") != ["audio"]:
+            raise ValueError("Main app must declare exactly the audio background mode")
+        keyboard_info = plistlib.loads(archive.read(keyboard_prefix + "Info.plist"))
+        if "UIBackgroundModes" in keyboard_info:
+            raise ValueError("Keyboard extension must not declare background modes")
         shared_support = app_prefix + "SharedSupport/"
         for resource in ("SharedSupport.zip", "wanxiang-mini.zip"):
             if archive.getinfo(shared_support + resource).file_size == 0:

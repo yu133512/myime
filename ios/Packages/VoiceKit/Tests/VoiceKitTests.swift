@@ -50,19 +50,34 @@ final class VoiceKitTests: XCTestCase {
   func testResamplingLengthAcrossBuffers() throws {
     for rate in [8_000.0, 44_100.0, 48_000.0] {
       let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
-      let resampler = try VoiceResampler(input: format)
-      let frames = AVAudioFrameCount(rate / 10)
-      let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
-      buffer.frameLength = frames
-      let channels = try XCTUnwrap(buffer.floatChannelData)
-      for channel in 0..<Int(format.channelCount) {
-        for frame in 0..<Int(frames) { channels[channel][frame] = 0 }
+      let oneBlock = try resamplingDeficit(format, seconds: 1, blocksPerSecond: 1)
+      let tenBlocks = try resamplingDeficit(format, seconds: 1, blocksPerSecond: 10)
+      let fiftyBlocks = try resamplingDeficit(format, seconds: 1, blocksPerSecond: 50)
+      let fiveHundredBlocks = try resamplingDeficit(format, seconds: 10, blocksPerSecond: 50)
+      for deficit in [oneBlock, tenBlocks, fiftyBlocks, fiveHundredBlocks] {
+        XCTAssertLessThanOrEqual(abs(deficit), 80, "More than 5 ms at \(rate) Hz: \(deficit) samples")
       }
-      var total = 0
-      for _ in 0..<10 { total += try resampler.convert(buffer).count }
-      total += try resampler.convert(nil).count
-      XCTAssertLessThanOrEqual(abs(total - 16_000), 1, "Input rate \(rate)")
+      // A fixed filter delay is paid once and is independent of the number
+      // of buffer boundaries. Allow one sample for converter rounding.
+      XCTAssertLessThanOrEqual(abs(oneBlock - tenBlocks), 1, "Loss across 10 blocks at \(rate) Hz")
+      XCTAssertLessThanOrEqual(abs(tenBlocks - fiftyBlocks), 1, "Loss across 50 blocks at \(rate) Hz")
+      XCTAssertLessThanOrEqual(abs(fiftyBlocks - fiveHundredBlocks), 1, "Loss grows from 1 s to 10 s at \(rate) Hz")
     }
+  }
+
+  private func resamplingDeficit(_ format: AVAudioFormat, seconds: Int, blocksPerSecond: Int) throws -> Int {
+    let frames = AVAudioFrameCount(format.sampleRate / Double(blocksPerSecond))
+    let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+    buffer.frameLength = frames
+    let channels = try XCTUnwrap(buffer.floatChannelData)
+    for channel in 0..<Int(format.channelCount) {
+      for frame in 0..<Int(frames) { channels[channel][frame] = 0 }
+    }
+    let resampler = try VoiceResampler(input: format)
+    var total = 0
+    for _ in 0..<(seconds * blocksPerSecond) { total += try resampler.convert(buffer).count }
+    total += try resampler.convert(nil).count
+    return seconds * 16_000 - total
   }
 
   private func samples(named name: String) throws -> [Float] {

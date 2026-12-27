@@ -85,17 +85,7 @@ public final class VoiceTransferStore {
   }
 
   private func readFresh(_ file: URL) throws -> Transfer? {
-    let data: Data
-    do {
-      data = try Data(contentsOf: file)
-    } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
-        (error.code == NSFileReadNoSuchFileError || error.code == NSFileNoSuchFileError) {
-      return nil
-    }
-    guard let transfer = try? JSONDecoder().decode(Transfer.self, from: data) else {
-      try FileManager.default.removeItem(at: file)
-      return nil
-    }
+    guard let transfer = try read(Transfer.self, at: file) else { return nil }
     let date = transfer.result?.completed ?? transfer.request.created
     let age = now().timeIntervalSince(date)
     guard age >= 0, age < 120 else {
@@ -105,14 +95,29 @@ public final class VoiceTransferStore {
     return transfer
   }
 
-  private func write(_ transfer: Transfer, to file: URL) throws {
+  func read<Value: Decodable>(_ type: Value.Type, at file: URL) throws -> Value? {
+    let data: Data
+    do {
+      data = try Data(contentsOf: file)
+    } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+        (error.code == NSFileReadNoSuchFileError || error.code == NSFileNoSuchFileError) {
+      return nil
+    }
+    guard let value = try? JSONDecoder().decode(type, from: data) else {
+      try FileManager.default.removeItem(at: file)
+      return nil
+    }
+    return value
+  }
+
+  func write<Value: Encodable>(_ transfer: Value, to file: URL) throws {
     try JSONEncoder().encode(transfer).write(to: file, options: [
       .atomic, .completeFileProtectionUntilFirstUserAuthentication
     ])
   }
 
-  private func coordinate<Value>(
-    create: Bool = false, _ operation: (URL) throws -> Value
+  func coordinate<Value>(
+    name: String = "transfer.json", create: Bool = false, _ operation: (URL) throws -> Value
   ) throws -> Value {
     guard let directory else { throw StoreError.unavailable }
     Self.lock.lock()
@@ -132,7 +137,7 @@ public final class VoiceTransferStore {
           var mutableURL = url
           try mutableURL.setResourceValues(excluded)
         }
-        return try operation(url.appendingPathComponent("transfer.json"))
+        return try operation(url.appendingPathComponent(name))
       }
     }
     if let error { throw error }

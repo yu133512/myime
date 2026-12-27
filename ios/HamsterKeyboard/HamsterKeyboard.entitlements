@@ -2,6 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Allows FrontBoard to receive the keyboard's suspended launch request. -->
+	<key>com.apple.frontboard.launchapplications</key>
+	<true/>
+	<!-- Only the FrontBoard service used to request the main app launch. -->
+	<key>com.apple.security.exception.mach-lookup.global-name</key>
+	<array>
+		<string>com.apple.frontboard.systemappservices</string>
+	</array>
+	<!-- Shares the voice request and result directory with the main app. -->
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.app.myime</string>
