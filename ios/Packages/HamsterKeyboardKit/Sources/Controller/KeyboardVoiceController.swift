@@ -107,7 +107,7 @@ final class KeyboardVoiceController {
       },
       request: {
         let proxy = keyboard.textDocumentProxy
-        target = KeyboardVoiceTarget(document: documentID(proxy), input: lastInput,
+        target = KeyboardVoiceTarget(document: proxy.currentDocument, input: lastInput,
                                      proxy: ObjectIdentifier(proxy as AnyObject))
         // The voice page already found that standby is off or unavailable.
         if Self.preferred == .standby, (try? direct.diagnostics())?.level == .foreground {
@@ -346,17 +346,8 @@ final class KeyboardVoiceController {
   }
 
   private func accepts(_ proxy: UITextDocumentProxy, _ target: KeyboardVoiceTarget) -> Bool {
-    target.accepts(document: documentID(proxy), input: lastInput, proxy: ObjectIdentifier(proxy as AnyObject),
+    target.accepts(document: proxy.currentDocument, input: lastInput, proxy: ObjectIdentifier(proxy as AnyObject),
                    secure: proxy.isSecureTextEntry == true)
-  }
-
-  // UIKit sometimes returns nil from the Objective-C getter despite the SDK's
-  // nonoptional Swift declaration. Avoid forcing the bridge on that path.
-  private func documentID(_ proxy: UITextDocumentProxy) -> UUID? {
-    let selector = NSSelectorFromString("documentIdentifier")
-    guard let object = proxy as? NSObject, object.responds(to: selector),
-          let identifier = object.perform(selector)?.takeUnretainedValue() as? NSUUID else { return nil }
-    return identifier as UUID
   }
 
   private func context(_ proxy: UITextDocumentProxy) -> KeyboardVoiceDraft.Context {

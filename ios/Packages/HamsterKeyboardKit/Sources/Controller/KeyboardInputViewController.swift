@@ -349,7 +349,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   }
 
   private func makeAIPanel(action: AIAction, onReturn: @escaping () -> Void) -> KeyboardAIPanel {
-    let document = textDocumentProxy.documentIdentifier
+    let document = textDocumentProxy.stableDocument
     aiDocumentID = document
     return KeyboardAIPanel(
       action: action,
@@ -390,7 +390,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     return KeyboardAIAccess(
       isSecure: proxy.isSecureTextEntry == true, hasFullAccess: hasFullAccess,
       isActive: voiceInput.isHostActive && viewIfLoaded?.window != nil
-        && aiDocumentID == document && proxy.documentIdentifier == document
+        && aiDocumentID == document && proxy.stableDocument == document
     )
   }
 
@@ -406,7 +406,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
       lastAITextInput = identifier
     }
     guard let aiDocumentID else { return }
-    if textDocumentProxy.documentIdentifier != aiDocumentID || textDocumentProxy.isSecureTextEntry == true {
+    if textDocumentProxy.stableDocument != aiDocumentID || textDocumentProxy.isSecureTextEntry == true {
       closeAIPanel()
     } else {
       viewIfLoaded?.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.updateAIPanel() }
@@ -1252,13 +1252,13 @@ private extension KeyboardInputViewController {
       if let lastRimeTextInput, lastRimeTextInput != identifier { clearStartupInput() }
       lastRimeTextInput = identifier
     }
-    if let pendingDocument, pendingDocument != textDocumentProxy.documentIdentifier { clearStartupInput() }
+    if let pendingDocument, pendingDocument != textDocumentProxy.stableDocument { clearStartupInput() }
   }
 
   /// Keys typed with a running engine only need the version, which changes when the keyboard closes.
   private func isCurrentInputTarget(_ document: UUID? = nil, version: UUID) -> Bool {
     rimeVisible && !rimeHostInBackground && version == inputTargetVersion
-      && (document == nil || document == textDocumentProxy.documentIdentifier)
+      && (document == nil || document == textDocumentProxy.stableDocument)
   }
 
   private func undoStartupCharacter() -> Bool {
@@ -1437,7 +1437,7 @@ extension KeyboardInputViewController {
     guard rimeStartupPending else { return false }
     updateRimeInputTarget()
     guard requiresEngine || !pendingInput.isEmpty else { return false }
-    pendingDocument = textDocumentProxy.documentIdentifier
+    pendingDocument = textDocumentProxy.stableDocument
     if !pendingInput.append((inputLayout, action), isCharacter: isCharacter), rimeWaitMessage == nil {
       showVoiceMessage("按键等待队列已满，请稍候")
     }
