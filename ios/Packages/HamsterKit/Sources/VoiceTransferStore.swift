@@ -54,6 +54,20 @@ public final class VoiceTransferStore {
     }
   }
 
+  public struct Opening: Equatable {
+    public let request: UUID?
+    /// The microphone may only be used without a tap when the keyboard asked for it.
+    public var record: Bool { request != nil }
+    public let standby: Bool
+  }
+
+  /// Any web page or app can open the voice links, so a link alone proves nothing.
+  /// The keyboard leaves a request in the shared container before it opens one.
+  public func opening(fromLink: Bool, standby: Bool) -> Opening {
+    let request = fromLink ? (try? pendingRequest()) : nil
+    return Opening(request: request, standby: standby && request != nil)
+  }
+
   @discardableResult
   public func publish(_ text: String, for id: UUID) throws -> Bool {
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }

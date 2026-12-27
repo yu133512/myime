@@ -44,13 +44,16 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0 cmake;4.1.2 ndk;30.0.16248370'
-      - name: Apply the librime Lua patch
+      - name: Apply the librime patches
         shell: bash
         run: |
-          lua_repo=app/src/main/jni/librime-lua-deps
-          test "$(git -C "$lua_repo" rev-parse --show-toplevel)" = "$PWD/$lua_repo"
-          git -C "$lua_repo" apply --check "$PWD/patches/lua.patch"
-          git -C "$lua_repo" apply "$PWD/patches/lua.patch"
+          for patch in librime-lua-deps:lua librime:librime; do
+            repo="app/src/main/jni/${patch%%:*}"
+            file="$PWD/patches/${patch##*:}.patch"
+            test "$(git -C "$repo" rev-parse --show-toplevel)" = "$PWD/$repo"
+            git -C "$repo" apply --check "$file"
+            git -C "$repo" apply "$file"
+          done
       - name: Cache wanxiang-mini archive
         uses: actions/cache@v6
         with:

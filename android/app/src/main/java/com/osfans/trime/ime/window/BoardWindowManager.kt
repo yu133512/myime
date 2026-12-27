@@ -13,6 +13,8 @@ import androidx.transition.TransitionManager
 import androidx.transition.TransitionSet
 import com.osfans.trime.R
 import com.osfans.trime.ime.broadcast.InputBroadcaster
+import com.osfans.trime.ime.clipboard.ClipboardWindow
+import com.osfans.trime.ime.segments.SegmentsWindow
 import org.kodein.di.DI
 import org.kodein.di.DIAware
 import org.kodein.di.instance
@@ -72,6 +74,7 @@ class BoardWindowManager(override val di: DI) : DIAware {
     }
 
     fun attachWindow(window: BoardWindow) {
+        if (!window.canAttach()) return
         if (window === currentWindow) {
             Timber.d("Skip attaching $window")
         }
@@ -120,4 +123,6 @@ class BoardWindowManager(override val di: DI) : DIAware {
     val view: FrameLayout by lazy { context.frameLayout(R.id.input_window) }
 
     fun isAttached(window: BoardWindow) = currentWindow === window
+
+    val isShowingClipboard get() = currentWindow is ClipboardWindow || currentWindow is SegmentsWindow
 }

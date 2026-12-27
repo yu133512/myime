@@ -26,6 +26,17 @@ class ClipboardPolicyTest :
             ClipboardPolicy.skip(sensitive = false, inputType = InputType.TYPE_CLASS_NUMBER) shouldBe false
         }
 
+        "copying an old entry again keeps the rest of the history" {
+            fun bean(id: Int, time: Long) = DatabaseBean(id = id, text = "item$id", time = time)
+            // The second oldest entry was copied again just before a new one arrived.
+            val history = (1..10).map { bean(it, it.toLong()) }.map { if (it.id == 2) it.copy(time = 11) else it }
+            val withNewest = history + bean(11, 12)
+            ClipboardPolicy.overflow(withNewest, limit = 10).map { it.id } shouldBe listOf(1)
+            ClipboardPolicy.overflow(withNewest, limit = 3).map { it.id }.sorted() shouldBe listOf(1, 3, 4, 5, 6, 7, 8, 9)
+            ClipboardPolicy.overflow(history, limit = 10) shouldBe emptyList()
+            ClipboardPolicy.overflow(listOf(bean(1, 5), bean(2, 5)), limit = 1).map { it.id } shouldBe listOf(1)
+        }
+
         "1, 7 and 30 days expire only older unpinned entries, while forever has no cutoff" {
             val day = 86_400_000L
             val now = 45 * day

@@ -1,0 +1,51 @@
+diff --git a/src/rime/gear/memory.cc b/src/rime/gear/memory.cc
+index 9da80fa..f4f16e2 100644
+--- a/src/rime/gear/memory.cc
++++ b/src/rime/gear/memory.cc
+@@ -4,6 +4,7 @@
+ //
+ // 2013-01-02 GONG Chen <chen.sst@gmail.com>
+ //
++#include <atomic>
+ #include <rime/candidate.h>
+ #include <rime/context.h>
+ #include <rime/composition.h>
+@@ -19,6 +20,12 @@
+ 
+ namespace rime {
+ 
++static std::atomic<bool> learning{true};
++
++void Memory::SetLearning(bool enabled) {
++  learning = enabled;
++}
++
+ void CommitEntry::Clear() {
+   text.clear();
+   code.clear();
+@@ -128,6 +135,10 @@ bool Memory::ProcessSegmentOnCommit(CommitEntry& commit_entry,
+ void Memory::OnCommit(Context* ctx) {
+   if (!user_dict_ || user_dict_->readonly())
+     return;
++  if (!learning) {
++    FinishSession();  // keep what was learned before
++    return;
++  }
+   StartSession();
+   CommitEntry commit_entry(this);
+   for (auto& seg : ctx->composition()) {
+diff --git a/src/rime/gear/memory.h b/src/rime/gear/memory.h
+index 8b9612e..1d08910 100644
+--- a/src/rime/gear/memory.h
++++ b/src/rime/gear/memory.h
+@@ -45,6 +45,10 @@ class Memory {
+   bool FinishSession();
+   bool DiscardSession();
+ 
++  // MyIME: turned off while the text field asks for privacy. Committed text
++  // is then not learned. Applies to all sessions and schemas.
++  static void SetLearning(bool enabled);
++
+   Dictionary* dict() const { return dict_.get(); }
+   UserDictionary* user_dict() const { return user_dict_.get(); }
+ 

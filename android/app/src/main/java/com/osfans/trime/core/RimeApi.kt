@@ -97,6 +97,9 @@ interface RimeApi {
 
     suspend fun getRuntimeOption(option: String): Boolean
 
+    /** Whether typed words go into the user dictionary. Applies to every schema until it is changed. */
+    suspend fun setLearning(enabled: Boolean)
+
     suspend fun setNullInputType(value: Boolean)
 
     suspend fun getCandidates(

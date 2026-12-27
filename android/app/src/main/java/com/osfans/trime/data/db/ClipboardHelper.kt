@@ -17,8 +17,6 @@ import androidx.room.withTransaction
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.prefs.PreferenceDelegate
 import com.osfans.trime.util.WeakHashSet
-import com.osfans.trime.util.matchesAny
-import com.osfans.trime.util.removeRegexSet
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -82,21 +80,9 @@ object ClipboardHelper :
         launch { removeOutdated() }
     }
 
-    private val compareRules: Set<Regex> by lazy {
-        val rules by clipPref.clipboardCompareRules
-        rules
-            .split('\n')
-            .map { Regex(it.trim()) }
-            .toSet()
-    }
-
-    private val outputRules: Set<Regex> by lazy {
-        val rules by clipPref.clipboardOutputRules
-        rules
-            .split('\n')
-            .map { Regex(it) }
-            .toSet()
-    }
+    // Only used while holding [mutex].
+    private val compareRules = ClipboardRules(clipPref.clipboardCompareRules::getValue)
+    private val outputRules = ClipboardRules(clipPref.clipboardOutputRules::getValue)
 
     @Volatile
     private var passwordEditor = false
@@ -227,8 +213,7 @@ object ClipboardHelper :
     /**
      * 此方法设置监听剪贴板变化，如有新的剪贴内容，就启动选定的剪贴板管理器
      *
-     * - [compareRules] 比较规则。每次通知剪贴板管理器，都会保存 ClipBoardCompare 处理过的 string。
-     * 如果两次处理过的内容不变，则不通知。
+     * - [compareRules] 比较规则。去掉规则匹配的部分后，如果和最近一条记录相同，则不通知。
      *
      * - [outputRules] 输出规则。如果剪贴板内容与规则匹配，则不通知剪贴板管理器。
      */
@@ -266,12 +251,12 @@ object ClipboardHelper :
                 if (passwordEditor || generation != suggestionGeneration.get()) return@withLock
                 val bean = DatabaseBean.fromClipData(clip) ?: return@withLock
                 if (bean.text.isNullOrBlank()) return@withLock
-                if (bean.text.matchesAny(outputRules) ||
-                    bean.text.removeRegexSet(compareRules).isEmpty()
-                ) {
-                    return@withLock
-                }
                 try {
+                    if (outputRules.matches(bean.text) ||
+                        compareRules.sameContent(bean.text, clbDao.recentTexts(1).firstOrNull())
+                    ) {
+                        return@withLock
+                    }
                     clbDao.find(bean.text)?.let {
                         updateLastBean(it.copy(time = bean.time))
                         clbDao.updateTime(it.id, bean.time)
@@ -305,14 +290,7 @@ object ClipboardHelper :
     }
 
     private suspend fun removeOutdated() {
-        val limit = limitPref.getValue()
-        val unpinned = clbDao.getAllUnpinned()
-        if (unpinned.size > limit) {
-            val outdated =
-                unpinned
-                    .sortedBy { it.id }
-                    .getOrNull(unpinned.size - limit)
-            clbDao.deletedUnpinnedEarlierThan(outdated?.time ?: System.currentTimeMillis())
-        }
+        val outdated = ClipboardPolicy.overflow(clbDao.getAllUnpinned(), limitPref.getValue())
+        if (outdated.isNotEmpty()) clbDao.delete(outdated)
     }
 }

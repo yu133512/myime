@@ -41,6 +41,32 @@ final class VoiceTransferStoreTests: XCTestCase {
     XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
   }
 
+  func testLinksUseTheMicrophoneOnlyForAKeyboardRequest() throws {
+    let directory = root
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var date = Date()
+    let store = VoiceTransferStore(directory: directory, now: { date })
+    let ignored = VoiceTransferStore.Opening(request: nil, standby: false)
+    XCTAssertFalse(ignored.record)
+    for standby in [false, true] {
+      XCTAssertEqual(store.opening(fromLink: true, standby: standby), ignored)
+      XCTAssertEqual(VoiceTransferStore(directory: nil).opening(fromLink: true, standby: standby), ignored)
+    }
+
+    let id = try store.begin()
+    XCTAssertEqual(store.opening(fromLink: false, standby: false), ignored)
+    let opening = store.opening(fromLink: true, standby: true)
+    XCTAssertEqual(opening, .init(request: id, standby: true))
+    XCTAssertTrue(opening.record)
+    XCTAssertFalse(store.opening(fromLink: true, standby: false).standby)
+
+    try store.cancel(id)
+    XCTAssertEqual(store.opening(fromLink: true, standby: true), ignored)
+    try store.begin()
+    date.addTimeInterval(120)
+    XCTAssertEqual(store.opening(fromLink: true, standby: true), ignored)
+  }
+
   func testStaleWriterAndCancelCannotChangeNewRequest() throws {
     let directory = root
     defer { try? FileManager.default.removeItem(at: directory) }

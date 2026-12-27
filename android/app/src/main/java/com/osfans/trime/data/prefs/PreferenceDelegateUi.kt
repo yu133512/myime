@@ -12,6 +12,7 @@ import androidx.preference.Preference
 import androidx.preference.SwitchPreference
 import com.osfans.trime.ui.main.settings.DialogSeekBarPreference
 import com.osfans.trime.ui.main.settings.EditTextIntPreference
+import com.osfans.trime.util.toast
 
 abstract class PreferenceDelegateUi<T : Preference>(
     val key: String,
@@ -116,6 +117,8 @@ abstract class PreferenceDelegateUi<T : Preference>(
         val defaultValue: String,
         @StringRes
         val message: Int? = null,
+        /** Returns why the text cannot be saved, or null when it can. */
+        val problem: ((Context, String) -> String?)? = null,
         enableUiOn: (() -> Boolean)? = null,
     ) : PreferenceDelegateUi<EditTextPreference>(key, enableUiOn) {
         override fun createUi(context: Context) = EditTextPreference(context).apply {
@@ -128,6 +131,13 @@ abstract class PreferenceDelegateUi<T : Preference>(
             setDialogTitle(this@EditText.title)
             if (this@EditText.message != null) {
                 setDialogMessage(this@EditText.message)
+            }
+            problem?.let { check ->
+                setOnPreferenceChangeListener { _, value ->
+                    val reason = check(context, value as String)
+                    if (reason != null) context.toast(reason)
+                    reason == null
+                }
             }
         }
     }

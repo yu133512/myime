@@ -27,6 +27,7 @@ import com.osfans.trime.ime.window.BoardWindow
 import com.osfans.trime.ime.window.BoardWindowManager
 import com.osfans.trime.ui.main.ClipEditActivity
 import com.osfans.trime.util.AppUtils
+import com.osfans.trime.util.toast
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.kodein.di.DI
@@ -150,6 +151,13 @@ class ClipboardWindow(di: DI, private val initialTab: Int = 0) : BoardWindow.Bar
                 adapter = collectionBeansAdapter
             }
         }
+    }
+
+    /** Whoever holds a locked phone must not be able to read what was copied. */
+    override fun canAttach(): Boolean {
+        if (!service.isLocked) return true
+        service.toast("解锁后才能查看剪贴板")
+        return false
     }
 
     override fun onCreateView() = ClipboardLayout(context, scope).apply {

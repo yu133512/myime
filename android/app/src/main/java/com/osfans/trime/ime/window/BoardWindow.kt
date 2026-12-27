@@ -30,6 +30,9 @@ sealed class BoardWindow(override val di: DI) : DIAware {
      */
     open fun exitAnimation(nextWindow: BoardWindow): Transition? = Fade()
 
+    /** Asked each time before the window is shown. The window explains a refusal itself. */
+    open fun canAttach(): Boolean = true
+
     /**
      * After the window was set up in InputComponent
      */

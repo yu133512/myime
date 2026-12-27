@@ -367,6 +367,10 @@ class Rime :
         setRimeOption(option, value)
     }
 
+    override suspend fun setLearning(enabled: Boolean): Unit = withRimeContext {
+        setRimeLearning(enabled)
+    }
+
     override suspend fun getRuntimeOption(option: String): Boolean = withRimeContext {
         getRimeOption(option)
     }
@@ -721,6 +725,9 @@ class Rime :
 
         @JvmStatic
         external fun getRimeOption(option: String): Boolean
+
+        @JvmStatic
+        external fun setRimeLearning(enabled: Boolean)
 
         @JvmStatic
         external fun getRimeSchemaList(): Array<SchemaItem>

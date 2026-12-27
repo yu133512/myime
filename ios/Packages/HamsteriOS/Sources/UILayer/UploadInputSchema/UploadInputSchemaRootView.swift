@@ -6,6 +6,7 @@
 //
 
 import Combine
+import HamsterFileServer
 import HamsterKit
 import HamsterUIKit
 import ProgressHUD
@@ -49,6 +50,7 @@ class UploadInputSchemaRootView: NibLessView {
       .receive(on: DispatchQueue.main)
       .sink { [unowned self] in
         buttonView.setTitle($0 ? "停止服务" : "启动服务", for: .normal)
+        tableView.reloadData()
       }
       .store(in: &subscriptions)
   }
@@ -74,6 +76,16 @@ class UploadInputSchemaRootView: NibLessView {
     return cell
   }
 
+  func accountCell() -> UITableViewCell {
+    var configuration = UIListContentConfiguration.subtitleCell()
+    configuration.text = viewModel.fileServerRunning ? "密码：\(viewModel.password)" : "启动服务后显示密码"
+    configuration.secondaryText = "用户名：\(FileServer.userName)"
+    let cell = UITableViewCell()
+    cell.selectionStyle = .none
+    cell.contentConfiguration = configuration
+    return cell
+  }
+
   func buttonCell() -> UITableViewCell {
     let cell = UITableViewCell()
     cell.contentView.addSubview(buttonView)
@@ -88,12 +100,12 @@ extension UploadInputSchemaRootView: UITableViewDataSource {
   }
 
   func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-    1
+    section == 0 ? 2 : 1
   }
 
   func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
     if indexPath.section == 0 {
-      return localIPCell()
+      return indexPath.row == 0 ? localIPCell() : accountCell()
     }
     return buttonCell()
   }
@@ -129,8 +141,9 @@ extension UploadInputSchemaRootView: UITableViewDelegate {
 extension UploadInputSchemaRootView {
   private static let remark = """
   1. 连接到相同的 Wi-Fi，注意：开启服务请不要离开此页面或锁定手机；
-  2. 请将个人方案上传至“Rime”文件夹内，可先删除原“Rime”文件夹内文件在上传;
-  3. 上传完毕后，需要“重新部署”，否则方案不会生效；
-  4. 浏览器内支持全选/拖拽上传等动作。
+  2. 浏览器会要求登录，请输入上面的用户名和密码。每次启动服务，密码都会更换；
+  3. 请将个人方案上传至“Rime”文件夹内，可先删除原“Rime”文件夹内文件在上传;
+  4. 上传完毕后，需要“重新部署”，否则方案不会生效；
+  5. 浏览器内支持全选/拖拽上传等动作。
   """
 }

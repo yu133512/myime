@@ -8,6 +8,8 @@ import GCDWebServers
 import ZIPFoundation
 
 public class FileServer {
+  public static let userName = "myime"
+
   private let port: Int
   private let paths: PublicFilePaths
   private var isRunning: Bool = false
@@ -26,7 +28,16 @@ public class FileServer {
     }
   }
 
-  public func start() {
+  /// A password for one run of the server, without letters and digits that look alike.
+  public static func makePassword() -> String {
+    String((0 ..< 8).map { _ in "abcdefghjkmnpqrstuvwxyz23456789".randomElement()! })
+  }
+
+  /// Every request, the page itself included, needs `userName` and the password.
+  /// Digest access keeps the password from being readable on the Wi-Fi.
+  public func start(password: String) throws {
+    server.removeAllHandlers()
+
     // index page
     if let staticBundle = staticBundle, let path = staticBundle.path(forResource: "index", ofType: "html") {
       // 服务端资源
@@ -43,43 +54,62 @@ public class FileServer {
 
     // 容量信息
     server.addHandler(forMethod: "GET", pathRegex: "/api/usage/*", request: GCDWebServerRequest.self, processBlock: { [unowned self] req in
-      usageHandler(req)
+      guarded(req, usageHandler)
     })
 
     // 资源信息
     server.addHandler(forMethod: "GET", pathRegex: "/api/resources/*", request: GCDWebServerRequest.self, processBlock: { [unowned self] req in
-      resourcesHandler(req)
+      guarded(req, resourcesHandler)
     })
 
     // 上传
     server.addHandler(forMethod: "POST", pathRegex: "/api/resources/*", request: GCDWebServerDataRequest.self, processBlock: { [unowned self] req in
-      uploadFileHandler(req)
+      guarded(req, uploadFileHandler)
     })
     server.addHandler(forMethod: "POST", pathRegex: "/api/tus/*", request: GCDWebServerDataRequest.self, processBlock: { [unowned self] req in
-      uploadFileHandler(req)
+      guarded(req, uploadFileHandler)
     })
     server.addHandler(forMethod: "HEAD", pathRegex: "/api/tus/*", request: GCDWebServerDataRequest.self, processBlock: { [unowned self] req in
-      tusHeadHandler(req)
+      guarded(req, tusHeadHandler)
     })
     server.addHandler(forMethod: "GET", pathRegex: "/api/tus/*", request: GCDWebServerDataRequest.self, processBlock: { [unowned self] req in
-      tusHeadHandler(req)
+      guarded(req, tusHeadHandler)
     })
     server.addHandler(forMethod: "PATCH", pathRegex: "/api/tus/*", request: GCDWebServerDataRequest.self, processBlock: { [unowned self] req in
-      tusPatchHandler(req)
+      guarded(req, tusPatchHandler)
     })
 
     // 下载
     server.addHandler(forMethod: "GET", pathRegex: "/api/raw/*", request: GCDWebServerDataRequest.self, processBlock: { [unowned self] req in
-      download(req)
+      guarded(req, download)
     })
 
     // 删除
     server.addHandler(forMethod: "DELETE", pathRegex: "/api/resources/*", request: GCDWebServerRequest.self, processBlock: { [unowned self] req in
-      deleteFileHandler(req)
+      guarded(req, deleteFileHandler)
     })
 
-    server.start(withPort: UInt(port), bonjourName: nil)
+    try server.start(options: [
+      GCDWebServerOption_Port: UInt(port),
+      GCDWebServerOption_ServerName: "MyIME",
+      GCDWebServerOption_AuthenticationMethod: GCDWebServerAuthenticationMethod_DigestAccess,
+      GCDWebServerOption_AuthenticationAccounts: [Self.userName: password],
+    ])
   }
+
+  /// GCDWebServer looks up the password of a user name it does not know, gets nothing
+  /// and goes on with the text "(null)", which lets anyone in. Only our name may pass.
+  private func guarded(
+    _ req: GCDWebServerRequest, _ handler: (GCDWebServerRequest) -> GCDWebServerResponse?
+  ) -> GCDWebServerResponse? {
+    let header = req.headers["Authorization"]?.lowercased() ?? ""
+    let isOurs = header.components(separatedBy: "username").count == 2
+      && header.contains("username=\"\(Self.userName)\"")
+    return isOurs ? handler(req) : GCDWebServerResponse(statusCode: 401)
+  }
+
+  /// The port in use, which the system picks when the server was created with 0.
+  var activePort: UInt { server.port }
 
   public func shutdown() {
     guard server.isRunning else { return }

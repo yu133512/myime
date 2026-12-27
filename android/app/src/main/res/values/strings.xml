@@ -146,6 +146,7 @@
     <string name="delete_all">Delete all</string>
     <string name="disable">Disable</string>
     <string name="a_regular_expression_per_line">A regular expression per line</string>
+    <string name="invalid_regular_expression">Line %1$d is not a valid regular expression. Not saved.</string>
     <string name="custom_sound_effect_enabled">Use custom key sound</string>
     <string name="enable_landscape_mode">Enable Landscape Mode</string>
     <string name="association">Next-word suggestions</string>

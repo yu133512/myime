@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GCDWebServers
 import XCTest
@@ -11,6 +12,116 @@ final class HamsterFileServerTests: XCTestCase {
 
         // Defining Test Cases and Test Methods
         // https://developer.apple.com/documentation/xctest/defining_test_cases_and_test_methods
+    }
+}
+
+final class FileServerPasswordTests: XCTestCase {
+    private final class Login: NSObject, URLSessionTaskDelegate {
+        let password: String?
+        init(password: String?) { self.password = password }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            guard let password, challenge.previousFailureCount == 0,
+                  challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodHTTPDigest else {
+                return completionHandler(.performDefaultHandling, nil)
+            }
+            completionHandler(.useCredential, URLCredential(user: FileServer.userName, password: password, persistence: .none))
+        }
+    }
+
+    private func send(_ method: String, _ path: String, port: UInt, password: String?,
+                      authorization: String? = nil) -> (status: Int?, body: String, challenge: String?) {
+        let session = URLSession(configuration: .ephemeral, delegate: Login(password: password), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!, timeoutInterval: 10)
+        request.httpMethod = method
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        let done = expectation(description: method + path)
+        var result: (Int?, String, String?) = (nil, "", nil)
+        session.dataTask(with: request) { data, response, error in
+            if let error { print("\(method) \(path): \(error)") }
+            let response = response as? HTTPURLResponse
+            result = (response?.statusCode, String(decoding: data ?? Data(), as: UTF8.self),
+                      response?.value(forHTTPHeaderField: "WWW-Authenticate"))
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 15)
+        return result
+    }
+
+    func testEveryRouteNeedsThePasswordOfThisRun() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("fixture.txt")
+        try Data("fixture-content".utf8).write(to: file)
+        let server = FileServer(port: 0, publicDirectory: root)
+        defer {
+            server.shutdown()
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let first = FileServer.makePassword()
+        try server.start(password: first)
+        var port = server.activePort
+        XCTAssertGreaterThan(port, 0)
+        let routes = [("GET", "/"), ("GET", "/api/resources/"), ("GET", "/api/usage/"), ("GET", "/api/raw/fixture.txt"),
+                      ("POST", "/api/tus/new.txt"), ("PATCH", "/api/tus/new.txt"), ("DELETE", "/api/resources/fixture.txt")]
+        for password in [nil, "wrong"] {
+            for (method, path) in routes {
+                let answer = send(method, path, port: port, password: password)
+                XCTAssertEqual(answer.status, 401, "\(method) \(path)")
+                XCTAssertFalse(answer.body.contains("fixture"))
+            }
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["fixture.txt"])
+        let list = send("GET", "/api/resources/", port: port, password: first)
+        XCTAssertEqual(list.status, 200)
+        XCTAssertTrue(list.body.contains("fixture.txt"))
+
+        server.shutdown()
+        let second = FileServer.makePassword()
+        try server.start(password: second)
+        port = server.activePort
+        XCTAssertEqual(send("GET", "/api/resources/", port: port, password: first).status, 401)
+        XCTAssertEqual(send("DELETE", "/api/resources/fixture.txt", port: port, password: second).status, 200)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testUnknownUserNameCannotReplaceThePassword() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let server = FileServer(port: 0, publicDirectory: root)
+        defer {
+            server.shutdown()
+            try? FileManager.default.removeItem(at: root)
+        }
+        try server.start(password: "secret")
+        let path = "/api/resources/"
+        let challenge = try XCTUnwrap(send("GET", path, port: server.activePort, password: nil).challenge)
+        let parts = challenge.components(separatedBy: "\"")
+        XCTAssertGreaterThan(parts.count, 3)
+        let (realm, nonce) = (parts[1], parts[3])
+
+        func md5(_ text: String) -> String {
+            Insecure.MD5.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
+        func status(user: String, secret: String) -> Int? {
+            let answer = md5("\(secret):\(nonce):\(md5("GET:" + path))")
+            let header = "Digest username=\"\(user)\", realm=\"\(realm)\", nonce=\"\(nonce)\", uri=\"\(path)\", response=\"\(answer)\""
+            return send("GET", path, port: server.activePort, password: nil, authorization: header).status
+        }
+        // The first line shows that the header made here is a valid one.
+        XCTAssertEqual(status(user: FileServer.userName, secret: md5("\(FileServer.userName):\(realm):secret")), 200)
+        XCTAssertEqual(status(user: "nobody", secret: "(null)"), 401)
+        XCTAssertEqual(status(user: "nobody", secret: md5("nobody:\(realm):secret")), 401)
+        XCTAssertEqual(status(user: FileServer.userName, secret: "(null)"), 401)
+    }
+
+    func testPasswordsAreLongAndDifferent() {
+        let passwords = (0 ..< 200).map { _ in FileServer.makePassword() }
+        XCTAssertEqual(Set(passwords).count, passwords.count)
+        XCTAssertTrue(passwords.allSatisfy { $0.count == 8 && $0.allSatisfy { !"0o1il".contains($0) } })
     }
 }
 

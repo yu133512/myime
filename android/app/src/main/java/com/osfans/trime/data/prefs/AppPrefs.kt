@@ -14,6 +14,7 @@ import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.osfans.trime.R
 import com.osfans.trime.core.data.DataStorageMode
+import com.osfans.trime.data.db.ClipboardRules
 import com.osfans.trime.ime.candidates.compact.CompactCandidateMode
 import com.osfans.trime.ime.candidates.popup.PopupCandidatesLayout
 import com.osfans.trime.ime.candidates.popup.PopupCandidatesMode
@@ -435,12 +436,14 @@ class AppPrefs(
             CLIPBOARD_COMPARE_RULES,
             "",
             R.string.a_regular_expression_per_line,
+            ::ruleProblem,
         ) { clipboardListening.getValue() }
         val clipboardOutputRules = editText(
             R.string.clipboard_output_rules,
             CLIPBOARD_OUTPUT_RULES,
             "",
             R.string.a_regular_expression_per_line,
+            ::ruleProblem,
         ) { clipboardListening.getValue() }
         val clipboardSuggestion = switch(
             R.string.clipboard_suggestion,
@@ -460,6 +463,9 @@ class AppPrefs(
             CLIPBOARD_RETURN_AFTER_PASTE,
             true,
         ) { clipboardListening.getValue() }
+
+        private fun ruleProblem(context: Context, rules: String): String? =
+            ClipboardRules.invalidLine(rules)?.let { context.getString(R.string.invalid_regular_expression, it) }
     }
 
     class Advanced(

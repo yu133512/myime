@@ -384,6 +384,11 @@ class InputView(
         }
     }
 
+    /** The clipboard must not stay open behind the lock screen. */
+    fun closeClipboard() {
+        if (windowManager.isShowingClipboard) windowManager.attachWindow(KeyboardWindow)
+    }
+
     fun updateEnterKeyLabel(info: EditorInfo) {
         enterKeyDisplay.updateLabelOnEditorInfo(info)
     }

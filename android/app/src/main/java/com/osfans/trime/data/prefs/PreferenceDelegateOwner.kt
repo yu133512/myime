@@ -149,10 +149,11 @@ abstract class PreferenceDelegateOwner(
         defaultValue: String,
         @StringRes
         message: Int? = null,
+        problem: ((Context, String) -> String?)? = null,
         enableUiOn: (() -> Boolean)? = null,
     ): PreferenceDelegate<String> {
         val pref = PreferenceDelegate(sharedPreferences, key, defaultValue)
-        val ui = PreferenceDelegateUi.EditText(title, key, defaultValue, message, enableUiOn)
+        val ui = PreferenceDelegateUi.EditText(title, key, defaultValue, message, problem, enableUiOn)
         pref.register()
         ui.registerUi()
         return pref

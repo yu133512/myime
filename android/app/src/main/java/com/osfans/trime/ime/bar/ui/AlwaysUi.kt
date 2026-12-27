@@ -186,6 +186,11 @@ class AlwaysUi(
         }
     }
 
+    /** Only looks unavailable: the click itself checks the lock again. */
+    fun setClipboardAvailable(available: Boolean) {
+        clipboardButton.alpha = if (available) 1f else .45f
+    }
+
     private fun refreshVoiceColors() {
         val foreground = scope.panelColor("text", "key_text_color")
         val icon = ContextCompat.getDrawable(ctx, R.drawable.ic_voice_mic_24)?.mutate()?.apply {

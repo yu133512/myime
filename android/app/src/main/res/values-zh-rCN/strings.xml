@@ -145,6 +145,7 @@
     <string name="delete_all">删除全部</string>
     <string name="disable">禁用</string>
     <string name="a_regular_expression_per_line">一行一条正则表达式</string>
+    <string name="invalid_regular_expression">第 %1$d 行不是有效的正则表达式，未保存</string>
     <string name="custom_sound_effect_enabled">使用自定义按键音效</string>
     <string name="enable_landscape_mode">启用横屏模式</string>
     <string name="association">打字联想</string>

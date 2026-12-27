@@ -19,5 +19,9 @@ internal object ClipboardPolicy {
 
     fun cutoff(days: Int?, now: Long): Long? = days?.let { now - it * 86_400_000L }
 
+    /** The entries over [limit], least recently copied first to go. Copying an old entry again makes it recent. */
+    fun overflow(unpinned: List<DatabaseBean>, limit: Int): List<DatabaseBean> =
+        unpinned.sortedWith(compareByDescending(DatabaseBean::time).thenByDescending(DatabaseBean::id)).drop(limit)
+
     fun isExpired(pinned: Boolean, timestamp: Long, cutoff: Long): Boolean = !pinned && timestamp < cutoff
 }

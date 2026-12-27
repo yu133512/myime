@@ -10,6 +10,7 @@ import HamsterFileServer
 import HamsterKit
 import Network
 import OSLog
+import ProgressHUD
 import UIKit
 
 class UploadInputSchemaViewModel {
@@ -23,6 +24,9 @@ class UploadInputSchemaViewModel {
 
   @Published
   public private(set) var fileServerRunning = false
+
+  /// Only valid until the server stops.
+  private(set) var password = ""
 
   private var wifiEnable = false
 }
@@ -49,8 +53,13 @@ extension UploadInputSchemaViewModel {
       fileServerRunning = false
     } else {
       Logger.statistics.debug("start file server")
-      self.fileServer.start()
-      fileServerRunning = true
+      password = FileServer.makePassword()
+      do {
+        try fileServer.start(password: password)
+        fileServerRunning = true
+      } catch {
+        ProgressHUD.failed("服务启动失败，请重试", delay: 2)
+      }
     }
   }
 

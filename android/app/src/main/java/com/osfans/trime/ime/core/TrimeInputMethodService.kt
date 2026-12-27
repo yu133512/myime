@@ -114,8 +114,15 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     private var permissionEditor: Pair<String, Int>? = null
     private var permissionFeedback: VoiceSession.Retry? = null
     private var knownPermissionDenial: VoiceSession.Retry? = null
-    private val screenOffReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = closePanels()
+    private val lockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_USER_PRESENT) {
+                currentInputEditorInfo?.let { inputView?.updateAssistAvailability(it) }
+                return
+            }
+            closePanels()
+            inputView?.closeClipboard()
+        }
     }
 
     private val voice: VoiceSession = VoiceSession(
@@ -144,6 +151,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         voice.limit(ticket)
     }
 
+    internal val isLocked: Boolean
+        get() = (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+
     internal fun canStartAssist(): Boolean {
         val info = currentInputEditorInfo ?: return false
         return isInputViewShown && inputView != null && canOfferAssist(info)
@@ -151,7 +161,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
 
     internal fun canOfferAssist(info: EditorInfo): Boolean {
         if (dictionaryPreparation.value != DictionaryPreparation.Ready) return false
-        if ((getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) return false
+        if (isLocked) return false
         return allowsAssist(info.inputType)
     }
 
@@ -531,7 +541,8 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         }
         InputFeedbackManager.init(this)
         registerReceiver()
-        ContextCompat.registerReceiver(this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+        val lockFilter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_USER_PRESENT) }
+        ContextCompat.registerReceiver(this, lockReceiver, lockFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
         VoicePermissionActivity.onCompleted = { request, retry ->
             if (request == permissionSequence) {
                 knownPermissionDenial = retry
@@ -678,7 +689,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         if (voicePipelineUsed) voicePipeline.close()
         VoicePermissionActivity.onCompleted = null
         voiceHandler.removeCallbacksAndMessages(null)
-        unregisterReceiver(screenOffReceiver)
+        unregisterReceiver(lockReceiver)
         InputFeedbackManager.destroy()
         inputView = null
         recreateInputViewPrefs.forEach {
@@ -930,7 +941,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         composingText = ""
         Timber.d("onStartInput: restarting=$restarting")
         val isNullType = attribute.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL
+        val private = attribute.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
         postRimeJob {
+            setLearning(!private)
             if (restarting) {
                 // when input restarts in the same editor, clear previous composition
                 clearComposition()

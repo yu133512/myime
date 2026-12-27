@@ -120,7 +120,7 @@ class InputBarDelegate(override val di: DI) :
         val newState =
             when {
                 hasAssociations -> AlwaysUi.State.Association
-                isClipboardFresh && ClipboardHelper.lastBean != null -> AlwaysUi.State.Clipboard
+                isClipboardFresh && ClipboardHelper.lastBean != null && !service.isLocked -> AlwaysUi.State.Clipboard
                 isInlineSuggestionPresent -> AlwaysUi.State.InlineSuggestion
                 else -> AlwaysUi.State.Toolbar
             }
@@ -169,6 +169,7 @@ class InputBarDelegate(override val di: DI) :
             }
             clipboardUi.suggestionView.apply {
                 setOnClickListener {
+                    if (service.isLocked) return@setOnClickListener evalAlwaysUiState()
                     val content = ClipboardHelper.lastBean?.text
                     content?.let { service.commitText(it) }
                     dismissClipboardSuggestion()
@@ -316,7 +317,10 @@ class InputBarDelegate(override val di: DI) :
         evalAlwaysUiState()
     }
 
-    fun updateAssistAvailability(info: EditorInfo) = alwaysUi.setAssistAvailable(service.canOfferAssist(info))
+    fun updateAssistAvailability(info: EditorInfo) {
+        alwaysUi.setAssistAvailable(service.canOfferAssist(info))
+        alwaysUi.setClipboardAvailable(!service.isLocked)
+    }
 
     override fun onWindowAttached(window: BoardWindow) {
         if (window is BoardWindow.BarBoardWindow) {

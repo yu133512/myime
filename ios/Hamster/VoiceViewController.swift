@@ -146,13 +146,13 @@ final class VoiceViewController: UITableViewController, VoicePageRouting {
   }
 
   func openVoice(fromKeyboard: Bool, standby: Bool) {
-    let incoming = fromKeyboard ? (try? store.pendingRequest()) : nil
-    if request != incoming { clearRequest() }
+    let opening = store.opening(fromLink: fromKeyboard, standby: standby)
+    if request != opening.request { clearRequest() }
     abortRecording()
-    request = incoming
-    openedFromKeyboard = fromKeyboard
-    autoStart = fromKeyboard
-    tryStandby = standby
+    request = opening.request
+    openedFromKeyboard = opening.record
+    autoStart = opening.record
+    tryStandby = opening.standby
     loadViewIfNeeded()
     transcript.text = ""
     update(.idle, message: "点“开始录音”进行本机语音识别。")

@@ -2,6 +2,10 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <rime/segmentation.h>
+#include <rime/ticket.h>
+// Needs the types declared above.
+#include <rime/gear/memory.h>
 #include <rime_api.h>
 
 #include <memory>
@@ -292,6 +296,13 @@ Java_com_osfans_trime_core_Rime_joinRimeMaintenance(JNIEnv* env, jclass) {
     // Report the failure through JNI so Kotlin can keep the previous database.
   }
   throwJavaException(env, "Unable to finish Rime maintenance");
+}
+
+// Defined by patches/librime.patch.
+extern "C" JNIEXPORT void JNICALL
+Java_com_osfans_trime_core_Rime_setRimeLearning(JNIEnv*, jclass,
+                                                jboolean enabled) {
+  rime::Memory::SetLearning(enabled);
 }
 
 // deployment
