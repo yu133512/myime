@@ -139,6 +139,20 @@ public struct AISettingsStore {
     try keychain.delete(host: AIEndpoint(settings.address).host)
   }
 
+  /// For sharing the saved settings with another person.
+  public func export(includeKey: Bool) throws -> AIConfigFile {
+    let key = try includeKey ? credentials().key : nil
+    guard let settings = try load() else { throw AIError.notConfigured }
+    return AIConfigFile(settings: settings, key: key)
+  }
+
+  /// Replaces the saved settings. Returns true when a key is still missing.
+  public func importConfig(_ file: AIConfigFile) throws -> Bool {
+    let key = file.key ?? ""
+    if try save(file.settings, key: key), !key.isEmpty { try save(file.settings, key: key) }
+    return try !status().hasKey
+  }
+
   func credentials() throws -> (endpoint: AIEndpoint, model: String, key: String) {
     guard let settings = try load(), !settings.model.isEmpty else { throw AIError.notConfigured }
     let endpoint = try AIEndpoint(settings.address)
@@ -147,7 +161,7 @@ public struct AISettingsStore {
     return (endpoint, settings.model, key)
   }
 
-  private static func validateKey(_ key: String) throws {
+  static func validateKey(_ key: String) throws {
     guard key.utf8.allSatisfy({ (33...126).contains($0) }) else { throw AIError.invalidKey }
   }
 

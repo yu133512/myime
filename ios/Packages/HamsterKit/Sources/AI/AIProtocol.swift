@@ -22,7 +22,7 @@ public enum AIAction: String, CaseIterable, Codable, Sendable {
 public enum AIError: Error, Equatable, Sendable {
   case notConfigured, invalidAddress, invalidKey, notFound, requestRejected, rateLimited, server
   case timeout, offline, connection, invalidResponse, emptyResult, truncated
-  case inputTooLong, responseTooLarge, redirect, busy, settingsUnavailable
+  case inputTooLong, responseTooLarge, redirect, busy, settingsUnavailable, invalidConfig
   case keychain(Int32)
 
   public var message: String {
@@ -45,6 +45,7 @@ public enum AIError: Error, Equatable, Sendable {
     case .redirect: return "接口要求重定向，请在 App 中填写最终的 API 地址。"
     case .busy: return "已有 AI 请求正在进行，请等待完成或取消。"
     case .settingsUnavailable: return "AI 设置无法读取或保存，请在 App 中检查后重试。"
+    case .invalidConfig: return "无法识别这个文件。请选择 MyIME 导出的 AI 配置文件，并确认双方都是最新版本。"
     case .keychain(let status): return "无法访问 AI 钥匙串（错误码 \(status)）。"
     }
   }

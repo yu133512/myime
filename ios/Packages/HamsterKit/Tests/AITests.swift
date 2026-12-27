@@ -142,6 +142,29 @@ final class AITests: XCTestCase {
     XCTAssertFalse(try store.status().hasKey)
   }
 
+  func testSharingIncludesTheKeyOnlyOnRequestAndImportingReplacesIt() throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = FakeAIKeychain()
+    let store = AISettingsStore(directory: directory, keychain: keychain)
+    let one = AISettings(address: "https://one.invalid/v1", model: "model-a")
+    let two = AISettings(address: "https://two.invalid/v1", model: "model-b")
+    XCTAssertThrowsError(try store.export(includeKey: false)) { XCTAssertEqual($0 as? AIError, .notConfigured) }
+    try store.save(one, key: "")
+    XCTAssertThrowsError(try store.export(includeKey: true)) { XCTAssertEqual($0 as? AIError, .notConfigured) }
+    try store.save(one, key: "secret-one")
+    XCTAssertEqual(try store.export(includeKey: false), AIConfigFile(settings: one, key: nil))
+    XCTAssertEqual(try store.export(includeKey: true), AIConfigFile(settings: one, key: "secret-one"))
+
+    XCTAssertFalse(try store.importConfig(AIConfigFile(settings: two, key: "secret-two")))
+    XCTAssertEqual(keychain.keys, ["two.invalid": "secret-two"])
+    XCTAssertEqual(try store.status().settings, two)
+    XCTAssertFalse(try store.importConfig(AIConfigFile(settings: .init(address: two.address, model: "c"), key: nil)))
+    XCTAssertEqual(keychain.keys, ["two.invalid": "secret-two"])
+    XCTAssertTrue(try store.importConfig(AIConfigFile(settings: one, key: nil)))
+    XCTAssertTrue(keychain.keys.isEmpty)
+  }
+
   func testKeychainErrorsAndFailedReadbackAreReported() throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
