@@ -19,6 +19,7 @@ import com.osfans.trime.ime.candidates.popup.PopupCandidatesLayout
 import com.osfans.trime.ime.candidates.popup.PopupCandidatesMode
 import com.osfans.trime.ime.composition.PopupPosition
 import com.osfans.trime.ime.core.InlinePreeditMode
+import com.osfans.trime.ime.keyboard.WanxiangBoardSize
 import com.osfans.trime.util.InputMethodUtils
 import com.osfans.trime.util.appContext
 import java.lang.ref.WeakReference
@@ -127,6 +128,7 @@ class AppPrefs(
         shared: SharedPreferences,
     ) : PreferenceDelegateOwner(shared, R.string.virtual_keyboard) {
         companion object {
+            const val KEYBOARD_SIZE = "keyboard_size"
             const val LANDSCAPE_MODE = "keyboard_landscape_mode"
             const val SPLIT_SPACE_PERCENT = "keyboard_split_space"
 
@@ -175,6 +177,16 @@ class AppPrefs(
             WIDE(R.string.wide_or_landscape),
             ALWAYS(R.string.always),
         }
+
+        val keyboardSize = int(
+            R.string.keyboard_size,
+            KEYBOARD_SIZE,
+            WanxiangBoardSize.DEFAULT_PERCENT,
+            80,
+            160,
+            "%",
+            5,
+        )
 
         val landscapeMode = enum(R.string.enable_landscape_mode, LANDSCAPE_MODE, LandscapeMode.NEVER)
         val splitSpacePercent = int(

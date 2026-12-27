@@ -29,6 +29,7 @@ import com.osfans.trime.core.RimeKeyMapping
 import com.osfans.trime.core.T9Pinyin
 import com.osfans.trime.core.WanxiangLayout
 import com.osfans.trime.daemon.RimeSession
+import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.data.theme.model.KeyActionToken
 import com.osfans.trime.data.theme.model.TextKeyboard
@@ -63,7 +64,11 @@ internal class WanxiangKeyboardView(
     private var cancelSpaceHold: (() -> Unit)? = null
     private var menu: PopupMenu? = null
 
-    val boardHeight get() = context.dp(4 * 50 + 6)
+    private val size = WanxiangBoardSize(
+        AppPrefs.defaultInstance().keyboard.keyboardSize.getValue(),
+        service.resources.configuration.screenHeightDp,
+    )
+    val boardHeight get() = context.dp(size.height)
 
     init {
         orientation = VERTICAL
@@ -147,7 +152,7 @@ internal class WanxiangKeyboardView(
 
     private fun tile(label: CharSequence, role: Role = Role.Function, size: Float = 17f) = TextView(context).apply {
         text = label
-        textSize = size
+        textSize = size * this@WanxiangKeyboardView.size.textScale
         gravity = Gravity.CENTER
         maxLines = 1
         typeface = Typeface.DEFAULT
