@@ -163,7 +163,7 @@ jobs:
           exported = root / "keyboard-attachments"
           output = root / "myime-ios-screens"
           output.mkdir()
-          screens = ("nine-key", "26-key", "voice", "functions", "ai", "clipboard")
+          screens = ("nine-key", "26-key", "voice", "functions", "ai", "clipboard", "association")
           expected = {f"myime-{screen}-{style}" for screen in screens for style in ("light", "dark")}
           found = set()
           for test in json.loads((exported / "manifest.json").read_text(encoding="utf-8")):

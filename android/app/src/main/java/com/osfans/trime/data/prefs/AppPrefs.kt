@@ -129,6 +129,7 @@ class AppPrefs(
     ) : PreferenceDelegateOwner(shared, R.string.virtual_keyboard) {
         companion object {
             const val KEYBOARD_SIZE = "keyboard_size"
+            const val ASSOCIATION = "association"
             const val LANDSCAPE_MODE = "keyboard_landscape_mode"
             const val SPLIT_SPACE_PERCENT = "keyboard_split_space"
 
@@ -187,6 +188,8 @@ class AppPrefs(
             "%",
             5,
         )
+
+        val association = switch(R.string.association, ASSOCIATION, true, R.string.association_summary)
 
         val landscapeMode = enum(R.string.enable_landscape_mode, LANDSCAPE_MODE, LandscapeMode.NEVER)
         val splitSpacePercent = int(

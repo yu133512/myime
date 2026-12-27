@@ -87,6 +87,7 @@ class InputBarDelegate(override val di: DI) :
 
     private var isClipboardFresh: Boolean = false
     private var isInlineSuggestionPresent: Boolean = false
+    private var hasAssociations: Boolean = false
 
     @Keep
     private val onClipboardUpdateListener = ClipboardHelper.OnClipboardUpdateListener {
@@ -118,12 +119,20 @@ class InputBarDelegate(override val di: DI) :
     private fun evalAlwaysUiState() {
         val newState =
             when {
+                hasAssociations -> AlwaysUi.State.Association
                 isClipboardFresh && ClipboardHelper.lastBean != null -> AlwaysUi.State.Clipboard
                 isInlineSuggestionPresent -> AlwaysUi.State.InlineSuggestion
                 else -> AlwaysUi.State.Toolbar
             }
         if (newState == alwaysUi.currentState) return
         alwaysUi.updateState(newState)
+    }
+
+    fun showAssociations(suggestions: List<String>) {
+        if (suggestions.isEmpty() && !hasAssociations) return
+        hasAssociations = suggestions.isNotEmpty()
+        if (hasAssociations) alwaysUi.associationUi.show(suggestions)
+        evalAlwaysUiState()
     }
 
     private val swipeDownHideKeyboardCallback: ((KeyBehavior) -> Unit) = { d ->
@@ -171,6 +180,10 @@ class InputBarDelegate(override val di: DI) :
                     true
                 }
             }
+            associationUi.onSelect = {
+                if (barStateMachine.currentState == QuickBarStateMachine.State.Always) service.chooseAssociation(it)
+            }
+            associationUi.dismiss.setOnClickListener { service.hideAssociations() }
             clipboardUi.dismiss.setOnClickListener {
                 dismissClipboardSuggestion()
             }

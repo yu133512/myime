@@ -77,6 +77,7 @@ import com.osfans.trime.receiver.RimeIntentReceiver
 import com.osfans.trime.util.AppUtils
 import com.osfans.trime.util.any
 import com.osfans.trime.util.findSectionFrom
+import com.osfans.trime.ime.association.Associations
 import com.osfans.trime.util.forceShowSelf
 import com.osfans.trime.util.monitorCursorAnchor
 import com.osfans.trime.util.styledFloat
@@ -539,6 +540,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             }
         }
         super.onCreate()
+        Associations.load(applicationContext)
         Timber.d("onCreate")
         decorView = window.window!!.decorView
         contentView = decorView.findViewById(android.R.id.content)
@@ -551,8 +553,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         ) return
         when (it) {
             is RimeMessage.CommitTextMessage -> {
-                if (!it.data.text.isNullOrEmpty()) {
-                    commitText(it.data.text)
+                if (!it.data.text.isNullOrEmpty() && !voiceOwnsComposition) {
+                    commitTextToEditor(it.data.text)
+                    associate(it.data.text)
                 }
             }
 
@@ -812,6 +815,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         )
         cursorUpdateIndex += 1
         updateEditorSelection(newSelStart, newSelEnd)
+        checkAssociations(newSelStart, newSelEnd)
         if (voice.active) return
         handleCursorUpdate(newSelStart, newSelEnd, candidatesStart, candidatesEnd, cursorUpdateIndex)
         inputView?.updateSelection(newSelStart, newSelEnd)
@@ -916,6 +920,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         // After a configuration change the system restarts the same field with the same, now outdated, info.
         if (!restarting || attribute !== boundInfo) {
             ai.close()
+            resetAssociations()
             boundInfo = attribute
             updateEditorSelection(attribute.initialSelStart, attribute.initialSelEnd)
         }
@@ -1010,7 +1015,45 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     fun commitText(text: String) {
-        if (!voiceOwnsComposition) commitTextToEditor(text)
+        if (voiceOwnsComposition) return
+        resetAssociations()
+        commitTextToEditor(text)
+    }
+
+    /** Offers what usually follows [text], which was just typed with the keyboard. */
+    private fun associate(text: String) {
+        val session = Associations.session ?: return
+        val info = currentInputEditorInfo
+        if (!prefs.keyboard.association.getValue() || info == null || !allowsAssist(info.inputType)) {
+            resetAssociations()
+            return
+        }
+        session.committed(text, learn = info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0)
+        inputView?.showAssociations(session.suggestions)
+    }
+
+    internal fun chooseAssociation(text: String) {
+        if (voiceOwnsComposition || Associations.session?.suggestions?.contains(text) != true) return
+        commitTextToEditor(text)
+        associate(text)
+    }
+
+    internal fun hideAssociations() {
+        Associations.session?.hide()
+        inputView?.showAssociations(emptyList())
+    }
+
+    private fun resetAssociations() {
+        Associations.session?.reset()
+        inputView?.showAssociations(emptyList())
+    }
+
+    /** Deleting, sending or moving the cursor leaves other text before it, so the suggestions no longer apply. */
+    private fun checkAssociations(start: Int, end: Int) {
+        val context = Associations.session?.context.orEmpty()
+        if (context.isEmpty() || composingText.isNotEmpty()) return
+        val before = if (start == end) currentInputConnection?.getTextBeforeCursor(context.length, 0) else null
+        if (before?.toString() != context) resetAssociations()
     }
 
     private fun commitTextToEditor(text: String) {

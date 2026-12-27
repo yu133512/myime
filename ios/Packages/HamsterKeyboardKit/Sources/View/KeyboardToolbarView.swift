@@ -45,6 +45,11 @@ class KeyboardToolbarView: NibLessView {
   var onAI: (() -> Void)?
   var onClipboard: (() -> Void)?
 
+  var onAssociation: ((String) -> Void)?
+  var onCloseAssociations: (() -> Void)?
+
+  private var associationBar: KeyboardAssociationBar?
+
   private let commonFunctionBar = UIView()
   private let controls = UIStackView()
 
@@ -143,6 +148,33 @@ class KeyboardToolbarView: NibLessView {
     for case let button as KeyboardSurfaceButton in controls.arrangedSubviews {
       button.palette = palette
     }
+    associationBar?.palette = palette
+    associationBar?.font = style.candidateTextFont
+  }
+
+  /// Takes the place of the voice, AI and clipboard buttons, leaving the ones at both ends.
+  func showAssociations(_ suggestions: [String]) {
+    guard !suggestions.isEmpty || associationBar?.isHidden == false else { return }
+    let bar = associationBar ?? makeAssociationBar()
+    bar.show(suggestions)
+    bar.isHidden = suggestions.isEmpty
+    for case let button as KeyboardSurfaceButton in controls.arrangedSubviews {
+      let stays = [Control.functions, .dismiss].map(\.rawValue).contains(button.accessibilityIdentifier ?? "")
+      button.isHidden = !stays && !suggestions.isEmpty
+    }
+  }
+
+  private func makeAssociationBar() -> KeyboardAssociationBar {
+    let bar = KeyboardAssociationBar()
+    bar.onSelect = { [weak self] in self?.onAssociation?($0) }
+    bar.onClose = { [weak self] in self?.onCloseAssociations?() }
+    let hasFunctions = (controls.arrangedSubviews.first?.accessibilityIdentifier == Control.functions.rawValue)
+    controls.insertArrangedSubview(bar, at: hasFunctions ? 1 : 0)
+    bar.heightAnchor.constraint(equalTo: controls.heightAnchor).isActive = true
+    associationBar = bar
+    bar.palette = KeyboardSurfaceStyle(theme: (appearance as? StandardKeyboardAppearance)?.hamsterColor())
+    bar.font = style.candidateTextFont
+    return bar
   }
 
   func combine() {

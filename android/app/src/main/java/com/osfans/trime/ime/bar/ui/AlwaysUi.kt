@@ -51,6 +51,7 @@ class AlwaysUi(
         Toolbar,
         Clipboard,
         InlineSuggestion,
+        Association,
     }
 
     var currentState = State.Toolbar
@@ -81,6 +82,8 @@ class AlwaysUi(
     val clipboardUi = ClipboardSuggestionUi(ctx, scope)
 
     val inlineSuggestionsUi = InlineSuggestionsUi(ctx)
+
+    val associationUi = AssociationUi(ctx, scope)
 
     val hideKeyboardButton = ToolButton(ctx, R.drawable.ic_baseline_arrow_drop_down_24, scope).apply {
         contentDescription = "收起键盘"
@@ -142,6 +145,7 @@ class AlwaysUi(
             add(if (voiceToolbar) defaultToolbar else buttonsUi.root, lParams(matchParent, matchParent))
             add(clipboardUi.root, lParams(matchParent, matchParent))
             add(inlineSuggestionsUi.root, lParams(matchParent, matchParent))
+            add(associationUi.root, lParams(matchParent, matchParent))
         }
 
     override val root: ConstraintLayout = constraintLayout {
@@ -224,6 +228,7 @@ class AlwaysUi(
         hideKeyboardButton.refreshColors()
         buttonsUi.refreshColors()
         clipboardUi.refreshColors()
+        associationUi.refreshColors()
         if (voiceToolbar) refreshVoiceColors()
     }
 

@@ -179,6 +179,8 @@ class InputView(
 
     fun updateAssistAvailability(info: EditorInfo) = inputBar.updateAssistAvailability(info)
 
+    internal fun showAssociations(suggestions: List<String>) = inputBar.showAssociations(suggestions)
+
     internal fun renderVoice(state: VoiceSession.State) {
         val visible = state.phase != VoiceSession.Phase.Keyboard
         voicePanel.render(state)

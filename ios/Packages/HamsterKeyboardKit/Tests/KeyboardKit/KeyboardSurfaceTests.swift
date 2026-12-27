@@ -9,7 +9,7 @@ final class KeyboardSurfaceTests: XCTestCase {
   private enum Screen: String, CaseIterable {
     case nineKey = "nine-key"
     case fullKey = "26-key"
-    case voice, functions, ai, clipboard
+    case voice, functions, ai, clipboard, association
   }
 
   @MainActor
@@ -21,6 +21,33 @@ final class KeyboardSurfaceTests: XCTestCase {
     XCTAssertEqual(buttons.map { $0.accessibilityIdentifier ?? "" }, expected)
     XCTAssertEqual(KeyboardToolbarView.controls(functions: true, app: true, dismiss: true),
                    [.functions, .voice, .ai, .clipboard, .app, .dismiss])
+  }
+
+  @MainActor
+  func testAssociationsReplaceOnlyTheMiddleOfTheToolbar() throws {
+    let keyboard = makeKeyboard(context: KeyboardContext())
+    let toolbar = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyboardToolbarView }.first)
+    func visible() -> Set<String> {
+      Set(descendants(of: toolbar).compactMap { $0 as? KeyboardSurfaceButton }
+        .filter { isVisible($0, in: toolbar) }.compactMap(\.accessibilityIdentifier))
+    }
+    keyboard.showAssociations([])
+    XCTAssertEqual(visible(), ["functions", "voice", "ai", "clipboard", "dismiss"])
+
+    var selected: [String] = []
+    keyboard.onAssociation = { selected.append($0) }
+    keyboard.onCloseAssociations = { [weak keyboard] in keyboard?.showAssociations([]) }
+    keyboard.showAssociations(["的", "我们"])
+    XCTAssertEqual(visible(), ["functions", "closeAssociation", "dismiss"])
+    let words = descendants(of: toolbar).compactMap { $0 as? UIButton }.filter { !($0 is KeyboardSurfaceButton) }
+      .filter { ["的", "我们"].contains($0.accessibilityIdentifier ?? "") }
+    XCTAssertEqual(words.map { $0.configuration?.attributedTitle.map { String($0.characters) } }, ["的", "我们"])
+    words.last?.sendActions(for: .touchUpInside)
+    XCTAssertEqual(selected, ["我们"])
+
+    descendants(of: toolbar).compactMap { $0 as? KeyboardSurfaceButton }
+      .first { $0.accessibilityIdentifier == "closeAssociation" }?.sendActions(for: .touchUpInside)
+    XCTAssertEqual(visible(), ["functions", "voice", "ai", "clipboard", "dismiss"])
   }
 
   @MainActor
@@ -103,6 +130,8 @@ final class KeyboardSurfaceTests: XCTestCase {
             let relevant = descendants(of: surface).filter {
               $0 is KeyboardSurfaceButton || $0 is KeyboardButton || $0 is UIScrollView || $0 is UIStackView
             }
+            // The words of the association row scroll sideways inside their scroll view.
+            .filter { !($0.superview?.superview is KeyboardAssociationBar) }
             XCTAssertFalse(relevant.isEmpty, screen.rawValue)
             for view in relevant where isVisible(view, in: surface) {
               let frame = view.convert(view.bounds, to: surface)
@@ -217,6 +246,8 @@ final class KeyboardSurfaceTests: XCTestCase {
       ])
       voice.sendsTextToAI = true
       voice.render("正在听", text: "这段示例会显示在宿主输入框。", level: 0.74, canFinish: true, showsDraft: true)
+    case .association:
+      keyboard.showAssociations(["加班", "的", "是", "我们", "早上", "下午", "在"])
     case .nineKey, .fullKey: break
     }
 
@@ -226,7 +257,7 @@ final class KeyboardSurfaceTests: XCTestCase {
     case .ai: XCTAssertTrue(surface is KeyboardAIPanel)
     case .clipboard: XCTAssertTrue(surface is KeyboardClipboardPanel)
     case .voice: XCTAssertTrue(surface is KeyboardVoicePanel)
-    case .nineKey, .fullKey: XCTAssertTrue(surface is KeyboardTouchView)
+    case .nineKey, .fullKey, .association: XCTAssertTrue(surface is KeyboardTouchView)
     }
     host.view.layoutIfNeeded()
     keyboard.layoutIfNeeded()

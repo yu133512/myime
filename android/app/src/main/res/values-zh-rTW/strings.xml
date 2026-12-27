@@ -148,6 +148,12 @@
     <string name="a_regular_expression_per_line">一行一條正則表示式</string>
     <string name="custom_sound_effect_enabled">使用自訂按鍵音</string>
     <string name="enable_landscape_mode">啟用橫屏模式</string>
+    <string name="association">打字聯想</string>
+    <string name="association_summary">打完字後顯示常接的詞，你常用的排在最前</string>
+    <string name="association_clear">清空聯想習慣</string>
+    <string name="association_clear_summary">忘掉你常接的詞，不影響已學到的詞庫</string>
+    <string name="association_cleared">已清空聯想習慣</string>
+    <string name="association_clear_failed">清空失敗，請重試</string>
     <string name="keyboard_size">鍵盤大小</string>
     <string name="split_space_percent">自動分割鍵盤比例</string>
     <string name="setup__step_three">第 3 步</string>

@@ -148,6 +148,12 @@
     <string name="a_regular_expression_per_line">A regular expression per line</string>
     <string name="custom_sound_effect_enabled">Use custom key sound</string>
     <string name="enable_landscape_mode">Enable Landscape Mode</string>
+    <string name="association">Next-word suggestions</string>
+    <string name="association_summary">After typing, show what usually comes next, with your own habits first</string>
+    <string name="association_clear">Clear typing habits</string>
+    <string name="association_clear_summary">Forget what you usually type next. Learned dictionary words are kept.</string>
+    <string name="association_cleared">Typing habits cleared</string>
+    <string name="association_clear_failed">Could not clear typing habits</string>
     <string name="keyboard_size">Keyboard size</string>
     <string name="split_space_percent">Auto Split Keyboard Space Ratio</string>
     <string name="setup__step_three">Setup 3</string>

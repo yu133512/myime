@@ -165,6 +165,8 @@ extension MainViewController {
       showVoicePage(fromKeyboard: false)
     case .ai:
       showAIPage()
+    case .association:
+      presentViewController(AssociationSettingsViewController())
     case .clipboard:
       presentViewController(ClipboardHistoryViewController())
     case .dictionarySync:

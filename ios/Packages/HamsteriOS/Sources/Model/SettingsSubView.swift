@@ -21,6 +21,7 @@ public enum SettingsSubView: String {
   /// 键盘设置页面
   case keyboardSettings
 
+  case association
   case clipboard
   case dictionarySync
   case ai

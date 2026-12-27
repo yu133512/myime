@@ -145,6 +145,14 @@ public class SettingsViewModel: ObservableObject {
           }
         ),
         .init(
+          icon: UIImage(systemName: "text.append"),
+          text: "打字联想",
+          accessoryType: .disclosureIndicator,
+          navigationAction: { [unowned self] in
+            self.mainViewModel.subViewSubject.send(.association)
+          }
+        ),
+        .init(
           icon: UIImage(systemName: "doc.on.clipboard"),
           text: "剪贴板",
           accessoryType: .disclosureIndicator,

@@ -44,6 +44,16 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   private weak var voiceMessage: UILabel?
 
   private let clipboardStore = ClipboardHistoryStore()
+  private lazy var association: KeyboardAssociation = {
+    let association = KeyboardAssociation()
+    association.show = { [weak self] words in
+      self?.viewIfLoaded?.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.showAssociations(words) }
+    }
+    association.textBefore = { [weak self] in self?.textDocumentProxy.documentContextBeforeInput }
+    association.hasText = { [weak self] in self?.textDocumentProxy.hasText == true }
+    association.isComposing = { [weak self] in self?.rimeContext.userInputKey.isEmpty == false }
+    return association
+  }()
   private var aiDocumentID: UUID?
   private var lastAITextInput: ObjectIdentifier?
   private lazy var clipboardBootTime = ClipboardChangeCursor.currentBootTime()
@@ -112,6 +122,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   override open func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     startClipboardCapture()
+    association.appear()
     voiceInput.appear()
 //    viewWillHandleDictationResult()
   }
@@ -119,6 +130,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   override open func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
     voiceInput.disappear()
+    association.disappear()
     rimeVisible = false
     shutdownRIME()
     closeAIPanel()
@@ -316,6 +328,8 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
 
     // 设置键盘的View
     keyboardRootView.onVoice = { [weak self] in self?.voiceInput.start() }
+    keyboardRootView.onAssociation = { [weak self] in self?.insertAssociation($0) }
+    keyboardRootView.onCloseAssociations = { [weak self] in self?.association.hide() }
     keyboardRootView.makeClipboardPanel = { [weak self] onReturn in
       guard let self, self.textDocumentProxy.isSecureTextEntry != true else { return nil }
       return KeyboardClipboardPanel(
@@ -782,6 +796,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     voiceInput.inputChanged(textInput, didChange: true)
     updateRimeInputTarget(textInput)
     updateAITarget(textInput)
+    association.textChanged()
     if textDocumentProxy.isSecureTextEntry == true {
       viewIfLoaded?.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.closeClipboardPanel() }
     }
@@ -806,6 +821,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     if undoStartupCharacter() { return }
     if deferStartupInput({ [weak self] in self?.deleteBackward() }) { return }
     guard !rimeContext.userInputKey.isEmpty else {
+      association.reset()
       // 获取光标前后上下文，用于删除需要光标居中的符号
       let beforeInput = self.textDocumentProxy.documentContextBeforeInput ?? ""
       let afterInput = self.textDocumentProxy.documentContextAfterInput ?? ""
@@ -1290,7 +1306,7 @@ private extension KeyboardInputViewController {
       // Deliver each commit before the next key updates the engine's commit buffer.
       if let text = takeRimeCommit() {
         textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
-        if isCurrentInputTarget(document, version: version) { insertTextPatch(text) }
+        if isCurrentInputTarget(document, version: version) { insertTyped(text) }
       }
       return true
     }
@@ -1315,7 +1331,7 @@ private extension KeyboardInputViewController {
           self.textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.001) {
             guard self.isCurrentInputTarget(version: version) else { return }
-            self.insertTextPatch(commitText)
+            self.insertTyped(commitText)
           }
         }
 
@@ -1394,6 +1410,17 @@ private extension KeyboardInputViewController {
       case .success(let result): context.suggestions = result
       }
     }
+  }
+
+  /// Text the pinyin engine produced, or a suggested word that follows it.
+  private func insertTyped(_ text: String) {
+    insertTextPatch(text)
+    association.committed(text, isSecure: textDocumentProxy.isSecureTextEntry == true)
+  }
+
+  private func insertAssociation(_ text: String) {
+    guard association.offers(text), rimeContext.userInputKey.isEmpty, !voiceInput.isPresenting else { return }
+    insertTyped(text)
   }
 
   /// 上屏补丁：增加了成对符号/光标回退/返回主键盘的支持

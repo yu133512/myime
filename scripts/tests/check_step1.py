@@ -557,6 +557,7 @@ def main():
         require(android["steps"][0]["with"]["submodules"] == "recursive", "Android needs recursive submodules")
         check_dictionary_sync(android["steps"])
         check_android_voice(android["steps"])
+        check_association()
         check_android_ai()
     except (ValueError, OSError, KeyError, IndexError) as error:
         print(f"STEP-1 static check failed: {error}", file=sys.stderr)
@@ -706,6 +707,36 @@ def check_android_voice(steps):
     if engine.is_file():
         check_voice_aar(engine, prefix)
     print("Android offline voice permissions, cache, licenses and atomic installs validated")
+
+
+def check_association():
+    shared = (ROOT / "shared/association/association.txt").read_bytes()
+    android = ROOT / "android/app/src/main"
+    kit = IOS / "Packages/HamsterKit"
+    for copy in (android / "assets/association/association.txt", kit / "Sources/Association/association.txt"):
+        require(copy.read_bytes() == shared, f"{copy.relative_to(ROOT)} must match shared/association byte for byte")
+    require('.copy("Association/association.txt")' in (kit / "Package.swift").read_text(encoding="utf-8"),
+            "HamsterKit must bundle the association data")
+
+    lines = shared.split(b"\n")
+    require(lines.pop() == b"" and b"\r" not in shared, "Association data must use LF line endings")
+    contexts = [line.split(b"\t")[0] for line in lines]
+    require(all(line.count(b"\t") == 1 and line.split(b"\t")[1].strip(b" ") for line in lines)
+            and all(first < second for first, second in zip(contexts, contexts[1:])),
+            "Association contexts must be unique and sorted by UTF-8 bytes")
+
+    archive = ROOT / "android/.deps/wanxiang-mini.zip"
+    if archive.is_file():
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            build = runpy.run_path(str(ROOT / "scripts/build_association.py"))
+        require(build["render"](build["associations"](build["words"](archive))) == shared,
+                "shared/association is not what scripts/build_association.py generates")
+
+    # Habits stay on the device: excluded from backups and out of reach of the file sharing feature.
+    require("noBackupFilesDir" in (android / "java/com/osfans/trime/ime/association/Associations.kt").read_text(encoding="utf-8")
+            and "isExcludedFromBackup = true" in (kit / "Sources/Association/AssociationStore.swift").read_text(encoding="utf-8"),
+            "Association habits must stay out of backups")
+    print(f"Association data ({len(lines)} contexts) and local-only habits validated")
 
 
 def check_android_ai():

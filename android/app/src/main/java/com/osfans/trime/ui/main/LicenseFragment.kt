@@ -38,7 +38,7 @@ class LicenseFragment : PaddingPreferenceFragment() {
                                 .bufferedReader().use { it.readText() }
                             AlertDialog.Builder(context)
                                 .setTitle(title)
-                                .setMessage("来源 https://github.com/imfuxiao/wanxiang-mini\nAndroid 适配移除了 t9_processor。\n\n" + license)
+                                .setMessage("来源 https://github.com/imfuxiao/wanxiang-mini\nAndroid 适配移除了 t9_processor，并从词库整理出打字联想数据。\n\n" + license)
                                 .setPositiveButton(android.R.string.ok, null)
                                 .show()
                             true

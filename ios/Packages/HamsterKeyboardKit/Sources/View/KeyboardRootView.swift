@@ -36,6 +36,8 @@ class KeyboardRootView: NibLessView {
   private var aiPanel: KeyboardAIPanel?
   var makeAIPanel: ((AIAction, @escaping () -> Void) -> KeyboardAIPanel?)?
   var onVoice: (() -> Void)?
+  var onAssociation: ((String) -> Void)?
+  var onCloseAssociations: (() -> Void)?
   var makeClipboardPanel: ((@escaping () -> Void) -> KeyboardClipboardPanel?)?
 
   /// 当前键盘类型
@@ -161,6 +163,8 @@ class KeyboardRootView: NibLessView {
     view.onAI = { [weak self] in self?.handleFunctionPanelAction(.ai(.polish)) }
     view.onClipboard = { [weak self] in self?.handleFunctionPanelAction(.clipboard) }
     view.onToggleFunctions = { [weak self] in self?.toggleFunctionPanel() }
+    view.onAssociation = { [weak self] in self?.onAssociation?($0) }
+    view.onCloseAssociations = { [weak self] in self?.onCloseAssociations?() }
     view.translatesAutoresizingMaskIntoConstraints = false
     return view
   }()
@@ -240,6 +244,10 @@ class KeyboardRootView: NibLessView {
     clipboardPanel?.setStyle(surfaceStyle)
     aiPanel?.setStyle(surfaceStyle)
     contentMode = .redraw
+  }
+
+  func showAssociations(_ suggestions: [String]) {
+    (toolbarView as? KeyboardToolbarView)?.showAssociations(suggestions)
   }
 
   func updateReturnKey() {

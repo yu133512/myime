@@ -147,6 +147,12 @@
     <string name="a_regular_expression_per_line">一行一条正则表达式</string>
     <string name="custom_sound_effect_enabled">使用自定义按键音效</string>
     <string name="enable_landscape_mode">启用横屏模式</string>
+    <string name="association">打字联想</string>
+    <string name="association_summary">打完字后显示常接的词，你常用的排在最前</string>
+    <string name="association_clear">清空联想习惯</string>
+    <string name="association_clear_summary">忘掉你常接的词，不影响已学到的词库</string>
+    <string name="association_cleared">已清空联想习惯</string>
+    <string name="association_clear_failed">清空失败，请重试</string>
     <string name="keyboard_size">键盘大小</string>
     <string name="split_space_percent">自动分割键盘比例</string>
     <string name="setup__step_three">第 3 步</string>

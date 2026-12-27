@@ -25,7 +25,7 @@ let package = Package(
         "Yams",
       ],
       path: "Sources",
-      resources: [.copy("AI/AIPrompts")]),
+      resources: [.copy("AI/AIPrompts"), .copy("Association/association.txt")]),
     .testTarget(
       name: "HamsterKitTests",
       dependencies: ["HamsterKit"],
