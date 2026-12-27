@@ -3,7 +3,9 @@
 支持安卓和 iOS 的中文输入法，基于开源项目二次开发。开发中，名称为临时代号。
 
 - 普通输入完全离线，无广告，不收集输入内容。
-- iOS 版通过 TrollStore 安装，见 [安装说明](docs/install-ios.md)。
+- 26 键和九宫格拼音，离线语音输入，剪贴板历史，双端词库导出与合并。
+- 可选的 AI 润色、纠错、翻译和聊天回复，使用自己填写的接口，点击后才联网。
+- 安装说明：[安卓](docs/install-android.md)、[iPhone（TrollStore）](docs/install-ios.md)。[隐私说明](docs/privacy.md)。
 
 ## 目录
 
@@ -18,6 +20,10 @@
 ```sh
 git clone --recurse-submodules <仓库地址>
 ```
+
+## 安卓正式包
+
+在 `android/` 目录运行 `./gradlew :app:assembleRelease` 得到未签名的包，再用 [`scripts/sign_android.ps1`](scripts/sign_android.ps1) 签名。密钥不在仓库里，自行编译时请使用自己的密钥。
 
 ## 许可证
 
