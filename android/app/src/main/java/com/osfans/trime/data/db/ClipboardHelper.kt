@@ -5,6 +5,7 @@
 
 package com.osfans.trime.data.db
 
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
@@ -19,11 +20,14 @@ import com.osfans.trime.util.removeRegexSet
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import splitties.systemservices.clipboardManager
 import timber.log.Timber
+import java.util.concurrent.atomic.AtomicLong
 
 object ClipboardHelper :
     ClipboardManager.OnPrimaryClipChangedListener,
@@ -32,7 +36,7 @@ object ClipboardHelper :
     private lateinit var clbDao: DatabaseDao
 
     fun interface OnClipboardUpdateListener {
-        fun onUpdate(bean: DatabaseBean)
+        fun onUpdate(bean: DatabaseBean?)
     }
 
     private val mutex = Mutex()
@@ -46,10 +50,12 @@ object ClipboardHelper :
 
     private val onUpdateListeners = WeakHashSet<OnClipboardUpdateListener>()
 
+    @Synchronized
     fun addOnUpdateListener(listener: OnClipboardUpdateListener) {
         onUpdateListeners.add(listener)
     }
 
+    @Synchronized
     fun removeOnUpdateListener(listener: OnClipboardUpdateListener) {
         onUpdateListeners.remove(listener)
     }
@@ -90,9 +96,39 @@ object ClipboardHelper :
             .toSet()
     }
 
-    var lastBean: DatabaseBean? = null
+    @Volatile
+    private var passwordEditor = false
+    private val suggestionGeneration = AtomicLong()
 
-    private fun updateLastBean(bean: DatabaseBean) {
+    fun setInputType(inputType: Int) {
+        if (ClipboardPolicy.skip(sensitive = false, inputType = inputType)) {
+            passwordEditor = true
+            invalidateSuggestion()
+        } else {
+            passwordEditor = false
+        }
+        launch { mutex.withLock { pruneExpired() } }
+    }
+
+    private val retention = clipPref.clipboardRetention
+
+    @Keep
+    private val retentionListener = PreferenceDelegate.OnChangeListener<AppPrefs.Clipboard.Retention> { _, _ ->
+        launch { mutex.withLock { pruneExpired() } }
+    }
+
+    @Volatile
+    var lastBean: DatabaseBean? = null
+        private set
+
+    private fun invalidateSuggestion() {
+        suggestionGeneration.incrementAndGet()
+        updateLastBean(null)
+    }
+
+    @Synchronized
+    private fun updateLastBean(bean: DatabaseBean?, generation: Long = suggestionGeneration.get()) {
+        if (bean != null && (passwordEditor || generation != suggestionGeneration.get())) return
         lastBean = bean
         onUpdateListeners.forEach { it.onUpdate(bean) }
     }
@@ -109,7 +145,13 @@ object ClipboardHelper :
         enabledPref.registerOnChangeListener(enabledListener)
         limitListener.onChange(limitPref.key, limitPref.getValue())
         limitPref.registerOnChangeListener(limitListener)
-        launch { updateItemCount() }
+        retention.registerOnChangeListener(retentionListener)
+        launch {
+            while (isActive) {
+                mutex.withLock { pruneExpired() }
+                delay(60_000)
+            }
+        }
     }
 
     suspend fun get(id: Int) = clbDao.get(id)
@@ -118,9 +160,16 @@ object ClipboardHelper :
 
     fun allBeans() = clbDao.allBeans()
 
-    suspend fun pin(id: Int) = clbDao.updatePinned(id, true)
+    suspend fun pin(id: Int) = mutex.withLock {
+        clbDao.updatePinned(id, true)
+        lastBean?.takeIf { it.id == id }?.let { updateLastBean(it.copy(pinned = true)) }
+    }
 
-    suspend fun unpin(id: Int) = clbDao.updatePinned(id, false)
+    suspend fun unpin(id: Int) = mutex.withLock {
+        clbDao.updatePinned(id, false)
+        lastBean?.takeIf { it.id == id }?.let { updateLastBean(it.copy(pinned = false)) }
+        pruneExpired()
+    }
 
     suspend fun updateText(
         id: Int,
@@ -157,8 +206,20 @@ object ClipboardHelper :
      *
      * - [outputRules] 输出规则。如果剪贴板内容与规则匹配，则不通知剪贴板管理器。
      */
+    private fun ClipDescription.isSensitive(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && extras?.getBoolean(ClipboardPolicy.SENSITIVE) == true
+
     override fun onPrimaryClipChanged() {
+        val description = clipboardManager.primaryClipDescription ?: return
+        if (passwordEditor || ClipboardPolicy.skip(description.isSensitive(), 0)) {
+            invalidateSuggestion()
+            return
+        }
         val clip = clipboardManager.primaryClip ?: return
+        if (clip.description.isSensitive()) {
+            invalidateSuggestion()
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val timestamp = clip.description.timestamp
             if (timestamp == lastClipTimestamp) return
@@ -170,8 +231,11 @@ object ClipboardHelper :
             lastClipTimestamp = timestamp
             lastClipHash = hash
         }
+        val generation = suggestionGeneration.get()
         launch {
             mutex.withLock {
+                pruneExpired()
+                if (passwordEditor || generation != suggestionGeneration.get()) return@withLock
                 val bean = DatabaseBean.fromClipData(clip) ?: return@withLock
                 if (bean.text.isNullOrBlank()) return@withLock
                 if (bean.text.matchesAny(outputRules) ||
@@ -192,14 +256,24 @@ object ClipboardHelper :
                             updateItemCount()
                             clbDao.get(rowId) ?: bean
                         }
-                    updateLastBean(insertedBean)
+                    updateLastBean(insertedBean, generation)
                     updateItemCount()
-                } catch (exception: Exception) {
-                    Timber.w("Failed to update clipboard database: $exception")
-                    updateLastBean(bean)
+                } catch (_: Exception) {
+                    Timber.w("Failed to update clipboard database")
                 }
             }
         }
+    }
+
+    private suspend fun pruneExpired() {
+        val days = retention.getValue().days
+        ClipboardPolicy.cutoff(days, System.currentTimeMillis())?.let { cutoff ->
+            clbDao.deletedUnpinnedEarlierThan(cutoff)
+            lastBean?.let {
+                if (ClipboardPolicy.isExpired(it.pinned, it.time, cutoff)) updateLastBean(null)
+            }
+        }
+        updateItemCount()
     }
 
     private suspend fun removeOutdated() {

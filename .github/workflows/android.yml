@@ -5,6 +5,8 @@ on:
       - main
     paths:
       - 'android/**'
+      - 'shared/**'
+      - 'scripts/prepare_android_wanxiang.py'
       - '.gitmodules'
       - '.github/workflows/android.yml'
   workflow_dispatch:
@@ -48,6 +50,13 @@ jobs:
           test "$(git -C "$lua_repo" rev-parse --show-toplevel)" = "$PWD/$lua_repo"
           git -C "$lua_repo" apply --check "$PWD/patches/lua.patch"
           git -C "$lua_repo" apply "$PWD/patches/lua.patch"
+      - name: Cache wanxiang-mini archive
+        uses: actions/cache@v6
+        with:
+          path: android/.deps/wanxiang-mini.zip
+          key: wanxiang-mini-${{ hashFiles('scripts/prepare_android_wanxiang.py') }}
+      - name: Prepare wanxiang-mini
+        run: python -X utf8 ../scripts/prepare_android_wanxiang.py
       - name: Run Android unit tests
         run: ./gradlew :app:testDebugUnitTest
       - name: Build debug APKs

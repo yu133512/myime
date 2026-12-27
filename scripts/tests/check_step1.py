@@ -2,13 +2,20 @@
 """Validate STEP-1 iOS project and workflow structure with the Python standard library."""
 
 from collections import deque
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 import plistlib
 import re
+import runpy
 import shlex
+import stat
 import sys
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -439,12 +446,121 @@ def main():
                     for step in ios["voice-test"]["steps"]), "VoiceKit simulator tests are missing")
         require(all("submodules" not in job["steps"][0]["with"] for job in ios.values()),
                 "iOS job should not check out submodules")
-        android = check_workflow("android", ["android/**", ".gitmodules"], {"build": "ubuntu-24.04"})["build"]
+        android = check_workflow(
+            "android", ["android/**", "shared/**", "scripts/prepare_android_wanxiang.py", ".gitmodules"],
+            {"build": "ubuntu-24.04"},
+        )["build"]
         require(android["steps"][0]["with"]["submodules"] == "recursive", "Android needs recursive submodules")
+        check_dictionary_sync(android["steps"])
     except (ValueError, OSError, KeyError, IndexError) as error:
         print(f"STEP-1 static check failed: {error}", file=sys.stderr)
         return 1
     return 0
+
+
+def check_dictionary_sync(steps):
+    ios = (IOS / "InputSchemaBuild.sh").read_text(encoding="utf-8")
+    script = (ROOT / "scripts/prepare_android_wanxiang.py").read_text(encoding="utf-8")
+    for name, ios_pattern in (
+        ("VERSION", r"imfuxiao/wanxiang-mini/releases/download/([\d.]+)/"),
+        ("SHA256", r"^wanxiang_sha256=([a-f0-9]{64})$"),
+    ):
+        ios_value = re.search(ios_pattern, ios, re.M)
+        android_value = re.search(rf'^{name} = "([^"]+)"$', script, re.M)
+        require(ios_value and android_value and ios_value[1] == android_value[1],
+                f"wanxiang-mini {name} differs between iOS and Android")
+    print("iOS and Android use the same wanxiang-mini version and SHA-256")
+    check_wanxiang_install()
+    names = [step.get("name") for step in steps]
+    cache = names.index("Cache wanxiang-mini archive")
+    prepare = names.index("Prepare wanxiang-mini")
+    require(cache < prepare < names.index("Run Android unit tests") < names.index("Build debug APKs"),
+            "Android must cache and provision wanxiang-mini before tests and build")
+    require(steps[cache]["uses"].startswith("actions/cache@")
+            and steps[cache]["with"]["path"] == "android/.deps/wanxiang-mini.zip"
+            and steps[prepare]["run"] == "python -X utf8 ../scripts/prepare_android_wanxiang.py",
+            "Incorrect Android wanxiang-mini cache or provisioning path")
+
+    android = ROOT / "android/app/src/main"
+    ns = "{http://schemas.android.com/apk/res/android}"
+    manifest = ElementTree.parse(android / "AndroidManifest.xml").getroot()
+    require(all(node.get(ns + "name") != "android.permission.INTERNET" for node in manifest
+                if node.tag.startswith("uses-permission")), "Android must have no INTERNET permission")
+    print("Android manifest has no INTERNET permission")
+    app = manifest.find("application")
+    require(app is not None and app.get(ns + "allowBackup") == "false", "Android backups must be disabled")
+    domains = {"root", "file", "database", "sharedpref", "external", "device_root",
+               "device_file", "device_database", "device_sharedpref"}
+    for key, root_tag, sections in (
+        ("fullBackupContent", "full-backup-content", (".",)),
+        ("dataExtractionRules", "data-extraction-rules", ("cloud-backup", "device-transfer")),
+    ):
+        attr = app.get(ns + key, "")
+        require(attr.startswith("@xml/"), f"Android is missing {key}")
+        rules = ElementTree.parse(android / "res/xml" / (attr[5:] + ".xml")).getroot()
+        require(rules.tag == root_tag, f"Unexpected Android backup rules root for {key}")
+        for section in sections:
+            children = rules.find(section)
+            require(children is not None and all(child.tag == "exclude" and child.get("path") == "."
+                                                 for child in children)
+                    and {child.get("domain") for child in children} == domains,
+                    f"Android backup rules must exclude all domains in {key}/{section}")
+
+    print("Android backups and device transfer exclude all data")
+    sample = (ROOT / "shared/dict/sample.userdb.txt").read_text(encoding="utf-8")
+    header = dict(re.findall(r"^#@/(\w+)\t([^\n]+)$", sample, re.M))
+    require(header.get("db_type") == "userdb" and header.get("db_name") == "wanxiang.userdb"
+            and bool(header.get("user_id")) and "\t喵输法\t" in sample, "Invalid sample Rime user dictionary")
+    print("Shared sample has the expected Rime user dictionary headers")
+
+
+def check_wanxiang_install():
+    prepare = runpy.run_path(str(ROOT / "scripts/prepare_android_wanxiang.py"))
+    main = prepare["main"]
+    archive_bytes = BytesIO()
+    with ZipFile(archive_bytes, "w") as archive:
+        archive.writestr("default.yaml", "replace me")
+        archive.writestr("LICENSE", "test license")
+        archive.writestr("t9.schema.yaml", "processors:\n  - t9_processor\n  - other\n")
+    payload = archive_bytes.getvalue()
+    with TemporaryDirectory() as temporary:
+        android = Path(temporary)
+        deps = android / ".deps"
+        assets = android / "app/src/main/assets/shared"
+        assets.mkdir(parents=True)
+        (assets / "t9.schema.yaml").write_bytes(b"old schema")
+        (assets / "default.yaml").write_bytes(b"Trime")
+        replace = prepare["os"].replace
+        installed = set()
+
+        def check_replace(source, target):
+            require(source.parent == target.parent, f"Staged outside destination directory: {target}")
+            installed.add(target)
+            replace(source, target)
+
+        with patch.dict(main.__globals__, ANDROID=android, SHA256=sha256(payload).hexdigest()), \
+                patch.object(prepare["urllib"].request, "urlopen", return_value=BytesIO(payload)), \
+                patch.object(prepare["os"], "replace", side_effect=check_replace):
+            main()
+        require(installed == {deps / "wanxiang-mini.zip", assets / "wanxiang-LICENSE", assets / "t9.schema.yaml"},
+                "Download and generated assets must be installed from destination-local files")
+        require((assets / "default.yaml").read_bytes() == b"Trime"
+                and (assets / "t9.schema.yaml").read_bytes() == b"processors:\n  - other\n",
+                "Asset installation must preserve Trime defaults and filter the T9 processor")
+        require(stat.S_IMODE((assets / "t9.schema.yaml").stat().st_mode)
+                == stat.S_IMODE((assets / "default.yaml").stat().st_mode),
+                "Installed assets must use the same permissions as ordinary new files")
+        with patch.object(prepare["os"], "replace", side_effect=PermissionError("test replacement failure")):
+            try:
+                prepare["install_file"](assets / "default.yaml", assets / "t9.schema.yaml")
+            except PermissionError:
+                pass
+            else:
+                raise ValueError("Replacement failure was not reported")
+        require(not list(assets.glob(".wanxiang-*.tmp"))
+                and (assets / "t9.schema.yaml").read_bytes() == b"processors:\n  - other\n",
+                "Replacement failure must preserve the old file and clean up staging")
+    print("Wanxiang archive and assets use destination-local atomic replacement")
 
 
 if __name__ == "__main__":

@@ -102,7 +102,15 @@ public class FinderViewModel: ObservableObject {
     }
   }
 
+  @MainActor
   public func openFileEditorController(fileURL: URL) {
+    let userData = FileManager.appGroupUserDataDirectoryURL.resolvingSymlinksInPath().path + "/"
+    let file = fileURL.resolvingSymlinksInPath()
+    if file.path.hasPrefix(userData),
+       file.pathComponents.contains(where: { $0.hasSuffix(".userdb") || $0.hasSuffix(".userdb.txt") }) {
+      ProgressHUD.failed("请通过词库同步管理键盘词库。")
+      return
+    }
     presentTextEditorSubject.send(fileURL)
   }
 
@@ -118,8 +126,10 @@ public class FinderViewModel: ObservableObject {
   public func copyAppGroupDictFileToAppDocument() async throws {
     await ProgressHUD.animate("拷贝中……", interaction: true)
     do {
-      try FileManager.copyAppGroupUserDict(regexOnCopyAppGroupDictFile)
-    } catch {
+      let lease = try RimeDataAccess.acquire()
+      try lease.withLease { try FileManager.copyAppGroupUserDict(regexOnCopyAppGroupDictFile) }
+    } catch let error as RimeDataAccess.Busy {
+      await ProgressHUD.failed(error.localizedDescription)
       throw error
     }
     await ProgressHUD.success("拷贝词库成功", delay: 1.5)
@@ -129,10 +139,13 @@ public class FinderViewModel: ObservableObject {
   public func overrideAppDocument() async throws {
     await ProgressHUD.animate("覆盖中……", interaction: true)
     do {
-      // 使用AppGroup下文件覆盖应用Sandbox下文件
-      try FileManager.syncAppGroupSharedSupportDirectoryToSandbox(override: true)
-      try FileManager.syncAppGroupUserDataDirectoryToSandbox(override: true)
-    } catch {
+      let lease = try RimeDataAccess.acquire()
+      try lease.withLease {
+        try FileManager.syncAppGroupSharedSupportDirectoryToSandbox(override: true)
+        try FileManager.syncAppGroupUserDataDirectoryToSandbox(override: true)
+      }
+    } catch let error as RimeDataAccess.Busy {
+      await ProgressHUD.failed(error.localizedDescription)
       throw error
     }
     await ProgressHUD.success("完成", delay: 1.5)

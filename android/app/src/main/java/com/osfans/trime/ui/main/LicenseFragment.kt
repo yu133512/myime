@@ -28,6 +28,23 @@ class LicenseFragment : PaddingPreferenceFragment() {
         lifecycleScope.launch {
             val context = preferenceManager.context
             preferenceScreen = preferenceManager.createPreferenceScreen(requireContext()).apply {
+                addPreference(
+                    Preference(context).apply {
+                        isIconSpaceReserved = false
+                        title = "wanxiang-mini 0.2.0"
+                        summary = "万象拼音 amzxyz · 精简版及九键适配 imfuxiao · CC BY 4.0"
+                        setOnPreferenceClickListener {
+                            val license = context.assets.open("shared/wanxiang-LICENSE")
+                                .bufferedReader().use { it.readText() }
+                            AlertDialog.Builder(context)
+                                .setTitle(title)
+                                .setMessage("来源 https://github.com/imfuxiao/wanxiang-mini\nAndroid 适配移除了 t9_processor。\n\n" + license)
+                                .setPositiveButton(android.R.string.ok, null)
+                                .show()
+                            true
+                        }
+                    },
+                )
                 val jsonString = resources.openRawResource(R.raw.aboutlibraries)
                     .bufferedReader()
                     .use { it.readText() }

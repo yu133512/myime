@@ -1,17 +1,12 @@
 # Rime default settings
 # encoding: utf-8
 
-config_version: '0.40'
+# Keep the Trime presets below when provisioning wanxiang-mini.
+config_version: '2026.1'
 
 schema_list:
-  - schema: luna_pinyin
-  - schema: luna_pinyin_simp
-  - schema: luna_pinyin_fluency
-  - schema: bopomofo
-  - schema: bopomofo_tw
-  - schema: cangjie5
-  - schema: stroke
-  - schema: terra_pinyin
+  - schema: wanxiang
+  - schema: t9
 
 switcher:
   caption: 〔方案選單〕
@@ -22,6 +17,8 @@ switcher:
   save_options:
     - full_shape
     - ascii_punct
+    - traditionalization
+    - emoji
     - simplification
     - extended_charset
     - zh_hant

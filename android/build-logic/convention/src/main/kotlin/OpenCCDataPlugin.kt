@@ -23,6 +23,7 @@ class OpenCCDataPlugin : Plugin<Project> {
     companion object {
         const val INSTALL_TASK = "installOpenCCData"
         const val CLEAN_TASK = "cleanOpenCCData"
+        private const val WANXIANG_PREFIX = "wanxiang"
     }
 
     private val Project.dataBaseDir
@@ -49,7 +50,7 @@ class OpenCCDataPlugin : Plugin<Project> {
     private fun registerCleanTask(project: Project) {
         project
             .tasks.register<Delete>(CLEAN_TASK) {
-                delete(project.dataInstallDir)
+                delete(project.fileTree(project.dataInstallDir) { exclude("$WANXIANG_PREFIX*", "$WANXIANG_PREFIX*/**") })
             }.also {
                 project.cleanTask.dependsOn(it)
             }
@@ -98,7 +99,10 @@ class OpenCCDataPlugin : Plugin<Project> {
             // Gradle does no per-file cleanup for a whole-@OutputDirectory task, so
             // dictionaries dropped by an OpenCC bump (e.g. JPVariants*) would
             // otherwise linger in the assets forever.
-            output.deleteRecursively()
+            // Keep the wanxiang data, which prepare_android_wanxiang.py puts here.
+            output.listFiles().orEmpty()
+                .filterNot { it.name.startsWith(WANXIANG_PREFIX) }
+                .forEach { it.deleteRecursively() }
 
             val dictionary = input.resolve("dictionary")
             val configs =

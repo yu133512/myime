@@ -89,8 +89,9 @@ class DataChecksumsPlugin : Plugin<Project> {
         @TaskAction
         fun execute(inputChanges: InputChanges) {
             val map =
-                file
-                    .exists()
+                // A non-incremental run lists every file again, so entries of
+                // files deleted in the meantime must not be carried over.
+                (inputChanges.isIncremental && file.exists())
                     .takeIf { it }
                     ?.runCatching {
                         deserialize()

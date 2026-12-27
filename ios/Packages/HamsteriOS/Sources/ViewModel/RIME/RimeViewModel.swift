@@ -50,10 +50,10 @@ public class RimeViewModel {
   }
 
   // 是否覆盖词库文件
-  // 非造词用户保持默认值 true
+  // 此开关只影响额外的词库文本文件，不影响 Rime 学词数据库。
   public var overrideDictFiles: Bool {
     get {
-      HamsterAppDependencyContainer.shared.configuration.rime?.overrideDictFiles ?? true
+      HamsterAppDependencyContainer.shared.configuration.rime?.overrideDictFiles ?? false
     }
     set {
       HamsterAppDependencyContainer.shared.configuration.rime?.overrideDictFiles = newValue
@@ -78,10 +78,10 @@ public class RimeViewModel {
       ]
     ),
     .init(
-      footer: "如果您未使用自造词功能，请保持保持默认开启状态。",
+      footer: "此项影响自定义短语等词库文件。部署和同步都会保留键盘学到的词。",
       items: [
         .init(
-          text: "部署时覆盖键盘词库文件",
+          text: "部署时覆盖键盘的额外词库文件",
           type: .toggle,
           toggleValue: { [unowned self] in overrideDictFiles },
           toggleHandled: { [unowned self] in

@@ -90,10 +90,10 @@ class InputBarDelegate(override val di: DI) :
     private val onClipboardUpdateListener = ClipboardHelper.OnClipboardUpdateListener {
         if (!clipboardSuggestion) return@OnClipboardUpdateListener
         service.lifecycleScope.launch {
-            if (it.text.isNullOrEmpty()) {
+            if (it?.text.isNullOrEmpty() || it !== ClipboardHelper.lastBean) {
                 isClipboardFresh = false
             } else {
-                alwaysUi.clipboardUi.text.text = it.text.take(42)
+                alwaysUi.clipboardUi.text.text = it?.text.orEmpty().take(42)
                 isClipboardFresh = true
                 launchClipboardTimeoutJob()
             }
@@ -116,7 +116,7 @@ class InputBarDelegate(override val di: DI) :
     private fun evalAlwaysUiState() {
         val newState =
             when {
-                isClipboardFresh -> AlwaysUi.State.Clipboard
+                isClipboardFresh && ClipboardHelper.lastBean != null -> AlwaysUi.State.Clipboard
                 isInlineSuggestionPresent -> AlwaysUi.State.InlineSuggestion
                 else -> AlwaysUi.State.Toolbar
             }

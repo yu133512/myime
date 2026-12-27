@@ -44,8 +44,8 @@ object UserDataManager {
     private const val SCHEMA_LIST_CUSTOM_PATCH = """
       patch:
         schema_list:
-          - schema: luna_pinyin
-          - schema: luna_pinyin_simp
+          - schema: wanxiang
+          - schema: t9
     """
 
     private val lock = Mutex()
@@ -132,7 +132,10 @@ object UserDataManager {
      */
     fun ensureDefaultCustomConfig() {
         val custom = File(userDataDir, DEFAULT_CUSTOM_FILE_NAME)
-        if (!custom.exists() && custom.createNewFile()) {
+        val oldDefault = SCHEMA_LIST_CUSTOM_PATCH.trimIndent()
+            .replace("- schema: wanxiang", "- schema: luna_pinyin")
+            .replace("- schema: t9", "- schema: luna_pinyin_simp")
+        if (!custom.exists() || custom.readText().trim() == oldDefault) {
             custom.writeText(SCHEMA_LIST_CUSTOM_PATCH.trimIndent())
         }
     }

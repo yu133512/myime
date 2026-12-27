@@ -86,8 +86,23 @@ public class FileBrowserViewModel {
     }
   }
 
+  @MainActor
   func deleteFile(fileInfo: FileInfo) {
-    try? FileManager.default.removeItem(at: fileInfo.url)
-    files = currentPathFiles()
+    guard fileInfo.url.isFileURL else { return }
+    let userData = FileManager.appGroupUserDataDirectoryURL.resolvingSymlinksInPath().path
+    let target = fileInfo.url.resolvingSymlinksInPath().path
+    do {
+      if target == userData || target.hasPrefix(userData + "/") || userData.hasPrefix(target + "/") {
+        let lease = try RimeDataAccess.acquire()
+        try lease.withLease { try FileManager.default.removeItem(at: fileInfo.url) }
+      } else {
+        try FileManager.default.removeItem(at: fileInfo.url)
+      }
+      files = currentPathFiles()
+    } catch let error as RimeDataAccess.Busy {
+      ProgressHUD.failed(error.localizedDescription)
+    } catch {
+      ProgressHUD.failed("删除失败")
+    }
   }
 }

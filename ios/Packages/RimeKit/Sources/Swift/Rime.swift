@@ -25,6 +25,7 @@ public class Rime {
   private var isFirstRun = true
 
   private var traits: IRimeTraits?
+  private var isInitialized = false
 
   /// rime session
   private var session: RimeSessionId = 0
@@ -81,6 +82,7 @@ public class Rime {
 
   public func initialize(_ traits: IRimeTraits? = nil) {
     rimeAPI.initialize(traits)
+    isInitialized = true
   }
 
   public func start(_ traits: IRimeTraits? = nil, maintenance: Bool = false, fullCheck: Bool = false) {
@@ -112,6 +114,61 @@ public class Rime {
     rimeAPI.destroySession(session)
     session = 0
     rimeAPI.finalize()
+    isInitialized = false
+  }
+
+  /// Temporary offline work in a private directory. The caller serializes access
+  /// to the process-wide engine for the duration of the operation.
+  func withDictionaryWorkspace<T>(
+    shared: URL, user: URL, installationID: String?, _ work: () throws -> T
+  ) throws -> T {
+    // Supply only the installation ID. InstallationUpdate then derives sync_dir from the workspace.
+    var configuration: [String: String] = [:]
+    if let installationID, !installationID.isEmpty {
+      // The ID becomes a directory component in the native sync path.
+      guard installationID.range(of: #"^[a-zA-Z0-9_-]+$"#, options: .regularExpression) != nil else {
+        throw WanxiangSnapshot.Problem("词库安装标识无效")
+      }
+      configuration["installation_id"] = installationID
+    }
+    let installation = user.appendingPathComponent("installation.yaml")
+    try JSONSerialization.data(withJSONObject: configuration).write(to: installation)
+    let previousTraits = traits
+    let wasInitialized = isInitialized
+    let hadSession = isRunning()
+    let previousSchema = hadSession ? currentInputSchema : ""
+    let previousInput = hadSession ? getInputKeys() : ""
+    let caret = hadSession ? rimeAPI.getCaretPosition(session) : 0
+    var optionNames = ["ascii_mode", "ascii_punct", "full_shape", "emoji"]
+    if !currentSimplifiedModeKey.isEmpty { optionNames.append(currentSimplifiedModeKey) }
+    let options = hadSession ? optionNames.map { ($0, rimeAPI.getOption(session, andOption: $0)) } : []
+    if wasInitialized { shutdown() }
+    defer {
+      shutdown()
+      traits = previousTraits
+      if wasInitialized {
+        start(previousTraits)
+        if let previousTraits {
+          rimeAPI.deployerInitialize(previousTraits)
+          _ = rimeAPI.runTask("installation_update")
+        }
+        if hadSession {
+          createSession()
+          if !previousSchema.isEmpty { _ = setSchema(previousSchema) }
+          for (option, enabled) in options { rimeAPI.setOption(session, andOption: option, andValue: enabled) }
+          if !previousInput.isEmpty, replaceInputKeys(previousInput, startPos: 0, count: 0) {
+            rimeAPI.setCaretPosition(caret, withSession: session)
+          }
+        }
+      }
+    }
+    let workspaceTraits = Self.createTraits(sharedSupportDir: shared.path, userDataDir: user.path)
+    start(workspaceTraits)
+    rimeAPI.deployerInitialize(workspaceTraits)
+    guard rimeAPI.runTask("installation_update") else {
+      throw WanxiangSnapshot.Problem("无法初始化临时词库")
+    }
+    return try work()
   }
 
   public func getSession() -> RimeSessionId {

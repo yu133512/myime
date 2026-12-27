@@ -10,6 +10,8 @@ import com.osfans.trime.core.data.DataManager
 import com.osfans.trime.core.data.UserDataManager
 import com.osfans.trime.data.opencc.OpenCCDictManager
 import com.osfans.trime.data.prefs.AppPrefs
+import com.osfans.trime.data.userdict.UserDictManager
+import com.osfans.trime.data.userdict.WanxiangTransfer
 import com.osfans.trime.ime.core.InlinePreeditMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +26,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import timber.log.Timber
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.minutes
 
@@ -132,9 +135,69 @@ class Rime :
         }
     }
 
-    override suspend fun updateConfig() = withRimeContext {
-        exitRime()
-        startRime(false)
+    override suspend fun updateConfig() = lock.withLock {
+        withRimeContext {
+            exitRime()
+            startRime(false)
+        }
+    }
+
+    override suspend fun <T> accessUserDictionary(block: () -> T): T = lock.withLock {
+        withRimeContext { block() }
+    }
+
+    override suspend fun transferWanxiangDictionary(workspace: File, incoming: File?): File = lock.withLock {
+        withRimeContext {
+            val schema = getCurrentRimeSchema()
+            val rawInput = getRimeRawInput()
+            val caret = getRimeCaretPos()
+            val options = listOf("ascii_mode", "ascii_punct", "full_shape", "traditionalization", "emoji")
+                .associateWith { getRimeOption(it) }
+            fun restart(installing: Boolean) {
+                startRime(false, recoverDictionary = !installing)
+                joinRimeMaintenance()
+                if (schema.isNotEmpty() && schema != ".default") {
+                    val selected = selectRimeSchema(schema)
+                    check(!installing || selected)
+                    if (selected) {
+                        options.forEach { (name, enabled) -> setRimeOption(name, enabled) }
+                        if (rawInput.isNotEmpty() && setRimeRawInput(rawInput)) setRimeCaretPos(caret)
+                    }
+                }
+                emitResponse()
+            }
+
+            exitRime() // Destroying the keyboard session flushes pending dictionary updates.
+            try {
+                val transfer = WanxiangTransfer(workspace, UserDataManager.userDataDir)
+                val snapshot = try {
+                    transfer.copyCurrentDatabase()
+                    check(UserDictManager.beginSnapshotWorkspace(DataManager.sharedDataDir.path, workspace.path))
+                    transfer.run(incoming)
+                } finally {
+                    exitRime()
+                }
+                if (incoming == null) restart(installing = false) else {
+                    transfer.install {
+                        try {
+                            restart(installing = true)
+                        } catch (error: Exception) {
+                            exitRime()
+                            throw error
+                        }
+                    }
+                }
+                snapshot
+            } catch (error: Exception) {
+                try {
+                    exitRime()
+                    restart(installing = false)
+                } catch (restartError: Exception) {
+                    error.addSuppressed(restartError)
+                }
+                throw error
+            }
+        }
     }
 
     override suspend fun syncUserData(): Boolean = lock.withLock {
@@ -190,7 +253,6 @@ class Rime :
     }
 
     override suspend fun simulateKeySequence(sequence: String): Boolean = withRimeContext {
-        Timber.d("simulateKeySequence: $sequence")
         if (simulateRimeKeySequence(sequence)) {
             val commit = getRimeCommit()
             val input = getRimeRawInput()
@@ -277,7 +339,8 @@ class Rime :
         emitResponse()
     }
 
-    private fun startRime(fullCheck: Boolean) {
+    private fun startRime(fullCheck: Boolean, recoverDictionary: Boolean = true) {
+        if (recoverDictionary) WanxiangTransfer.recover(UserDataManager.userDataDir)
         DataManager.sync()
         UserDataManager.ensureDefaultCustomConfig()
         val sharedDataDir = DataManager.sharedDataDir.absolutePath
@@ -496,6 +559,9 @@ class Rime :
         external fun exitRime()
 
         @JvmStatic
+        external fun joinRimeMaintenance()
+
+        @JvmStatic
         external fun deployRimeSchemaFile(schemaFile: String): Boolean
 
         @JvmStatic
@@ -560,6 +626,9 @@ class Rime :
         external fun getRimeCaretPos(): Int
 
         @JvmStatic
+        external fun setRimeRawInput(input: String): Boolean
+
+        @JvmStatic
         external fun setRimeCaretPos(caretPos: Int)
 
         @JvmStatic
@@ -595,7 +664,6 @@ class Rime :
             params: Array<Any>,
         ) {
             val message = RimeMessage.nativeCreate(type, params)
-            Timber.d("Handling $message")
             rimeMessageHandlers.forEach { it.invoke(message) }
             messageFlow_.tryEmit(message)
         }

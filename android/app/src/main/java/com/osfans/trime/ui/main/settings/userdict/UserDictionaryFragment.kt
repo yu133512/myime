@@ -9,22 +9,95 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.net.Uri
+import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.R
 import com.osfans.trime.data.userdict.UserDictManager
+import com.osfans.trime.data.userdict.WanxiangSnapshot
+import com.osfans.trime.ui.main.MainViewModel
 import com.osfans.trime.util.importErrorDialog
 import com.osfans.trime.util.item
 import com.osfans.trime.util.toast
 import io.github.whiredplanck.storageaccess.StorageAccess
 import io.github.whiredplanck.storageaccess.StorageDocument
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 
 class UserDictionaryFragment : Fragment() {
     private val storageAccess = StorageAccess(this)
+    private val viewModel: MainViewModel by activityViewModels()
+
+    private var transferInProgress = false
+
+    private val exportDictionary = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        uri?.let { transfer(it, importing = false) }
+    }
+
+    private val importDictionary = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { transfer(it, importing = true) }
+    }
+
+    private fun transfer(uri: Uri, importing: Boolean) {
+        if (transferInProgress) return
+        transferInProgress = true
+        val context = requireContext()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val count = withContext(Dispatchers.IO) {
+                    val workspace = File(context.cacheDir, "wanxiang-${UUID.randomUUID()}")
+                    if (!workspace.mkdir()) throw IOException()
+                    try {
+                        val resolver = context.contentResolver
+                        if (importing) {
+                            val source = File(workspace, WanxiangSnapshot.FILE_NAME)
+                            val count = resolver.openInputStream(uri)?.use {
+                                WanxiangSnapshot.copyAndValidate(it, source)
+                            } ?: throw IOException()
+                            viewModel.rime.runOnReady { transferWanxiangDictionary(workspace, source) }
+                            count
+                        } else {
+                            val snapshot = viewModel.rime.runOnReady { transferWanxiangDictionary(workspace, null) }
+                            val output = resolver.openOutputStream(uri, "wt") ?: throw IOException()
+                            output.use { dest -> snapshot.inputStream().use { it.copyTo(dest) } }
+                            null
+                        }
+                    } finally {
+                        workspace.deleteRecursively()
+                    }
+                }
+                if (count != null) refreshUserDictionaries()
+                ui.showSnackBar(if (count == null) "词库已导出" else "已合并文件中的 $count 条词条")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (invalid: WanxiangSnapshot.Invalid) {
+                ui.showSnackBar(invalid.message.orEmpty())
+            } catch (_: Exception) {
+                ui.showSnackBar(if (importing) "导入失败，无法合并万象词库" else "导出失败，请确认万象词库已有词条并重试")
+            } finally {
+                transferInProgress = false
+            }
+        }
+    }
+
+    private suspend fun refreshUserDictionaries() {
+        val entries = viewModel.rime.runOnReady { accessUserDictionary { UserDictManager.getUserDictList() } }
+        ui.adapter.submitList(entries.toList())
+    }
 
     private var popupMenu: PopupMenu? = null
 
@@ -35,15 +108,15 @@ class UserDictionaryFragment : Fragment() {
     private val ui: UserDictListUi by lazy {
         UserDictListUi(
             requireContext(),
-            UserDictManager.getUserDictList(),
+            emptyArray(),
         ) { dictName ->
             setOnClickListener {
                 val popup = PopupMenu(requireContext(), this)
                 val menu = popup.menu
                 menu.item(R.string.backup) {
                     lifecycleScope.launch {
-                        val success = withContext(Dispatchers.IO) {
-                            UserDictManager.backupUserDict(dictName)
+                        val success = viewModel.rime.runOnReady {
+                            accessUserDictionary { UserDictManager.backupUserDict(dictName) }
                         }
                         if (success) {
                             ui.showSnackBar(
@@ -75,7 +148,9 @@ class UserDictionaryFragment : Fragment() {
                             val count = withContext(Dispatchers.IO) {
                                 StorageAccess.writeFile(doc.uri) {
                                     it.buffered().use { outs ->
-                                        UserDictManager.exportUserDict(outs, dictName, doc.name)
+                                        viewModel.rime.runOnReady {
+                                            accessUserDictionary { UserDictManager.exportUserDict(outs, dictName, doc.name) }
+                                        }
                                     }
                                 }
                             }.getOrThrow()
@@ -107,7 +182,35 @@ class UserDictionaryFragment : Fragment() {
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
-    ): View = ui.root
+    ): View = LinearLayout(requireContext()).apply {
+        orientation = LinearLayout.VERTICAL
+        val padding = (16 * resources.displayMetrics.density).toInt()
+        addView(TextView(context).apply {
+            setPadding(padding, padding, padding, padding / 2)
+            text = "词库同步文件是未加密的文本，包含你打字学到的词，只发给自己。"
+        })
+        addView(Button(context).apply {
+            text = "导出词库"
+            setOnClickListener {
+                if (!transferInProgress) {
+                    val date = SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date())
+                    exportDictionary.launch("MyIME-词库-$date.txt")
+                }
+            }
+        })
+        addView(Button(context).apply {
+            text = "导入词库"
+            setOnClickListener {
+                if (!transferInProgress) importDictionary.launch(arrayOf("*/*"))
+            }
+        })
+        addView(ui.root, LinearLayout.LayoutParams(-1, 0, 1f))
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        viewLifecycleOwner.lifecycleScope.launch { refreshUserDictionaries() }
+    }
 
     private fun importFromDoc(doc: StorageDocument, merge: Boolean = false) {
         val ctx = requireContext()
@@ -115,18 +218,21 @@ class UserDictionaryFragment : Fragment() {
             try {
                 if (merge) {
                     val result = StorageAccess.readFile(doc.uri) { ins ->
-                        UserDictManager.restoreUserDict(ins, doc.name)
+                        viewModel.rime.runOnReady {
+                            accessUserDictionary { UserDictManager.restoreUserDict(ins, doc.name) }
+                        }
                     }
                     if (result.isSuccess) {
                         ui.showSnackBar(ctx.getString(R.string.restored_from_x, doc.name))
-                        ui.adapter.submitList(UserDictManager.getUserDictList().toList())
+                        refreshUserDictionaries()
                     }
                 } else {
                     val dictName = beingImported ?: return@launch
                     beingImported = null
                     val count = StorageAccess.readFile(doc.uri) { ins ->
-                        UserDictManager.importUserDict(ins, dictName, doc.name)
-                            .getOrThrow()
+                        viewModel.rime.runOnReady {
+                            accessUserDictionary { UserDictManager.importUserDict(ins, dictName, doc.name) }
+                        }.getOrThrow()
                     }
                     ui.showSnackBar(ctx.getString(R.string.import_n_entries, count))
                 }

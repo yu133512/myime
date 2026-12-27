@@ -38,6 +38,13 @@ public extension URL {
     return String(data: data, encoding: .utf8)
   }
 
+  /// Rime installation identity, without its sync directory or other settings.
+  func rimeInstallationID() -> String? {
+    guard let content = getStringFromFile(),
+          let yaml = (try? Yams.load(yaml: content)) as? [String: Any] else { return nil }
+    return yaml["installation_id"] as? String
+  }
+
   /// 获取 RIME 同步路径位置
   func getSyncPath() -> String? {
     guard let yamlContent = getStringFromFile() else { return nil }

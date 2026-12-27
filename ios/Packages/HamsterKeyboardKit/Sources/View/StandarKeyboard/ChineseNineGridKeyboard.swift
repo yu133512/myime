@@ -339,6 +339,13 @@ public extension ChineseNineGridKeyboard {
 
     // 符号处理
     let symbol = symbolsListView.diffalbeDataSource.snapshot(for: indexPath.section).items[indexPath.item]
+    let controller = (actionHandler as? StandardKeyboardActionHandler)?.keyboardController as? KeyboardInputViewController
+    if controller?.deferStartupInput({ self.handleSidebarSymbol(symbol) },
+                                     isCharacter: !symbol.isMatch(regex: "\\w.*") || Int(symbol) != nil) == true { return }
+    handleSidebarSymbol(symbol)
+  }
+
+  private func handleSidebarSymbol(_ symbol: String) {
     // 当 symbol 非字母数字，顶码上屏
     if !symbol.isMatch(regex: "\\w.*") {
       if let first = rimeContext.suggestions.first {
@@ -357,6 +364,7 @@ public extension ChineseNineGridKeyboard {
     }
 
     // 候选拼音处理: 待修改拼音音节开始位置
+    guard rimeContext.isRunning else { return }
     var startPos = 0
     var inputKeys = rimeContext.getInputKeys()
     let inputKeysCount = inputKeys.utf8.count

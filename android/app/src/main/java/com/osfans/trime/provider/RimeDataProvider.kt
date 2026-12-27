@@ -88,7 +88,17 @@ class RimeDataProvider : DocumentsProvider() {
         return docIdPrefix!!
     }
 
-    private fun fileFromDocId(docId: String) = File(docIdPrefix(), docId)
+    private fun fileFromDocId(docId: String): File {
+        val base = File(baseDir?.path ?: run {
+            docIdPrefix()
+            checkNotNull(baseDir).path
+        }).canonicalFile
+        val file = File(docIdPrefix(), docId).canonicalFile
+        if (file != base && !file.path.startsWith(base.path + File.separator)) {
+            throw FileNotFoundException("Document is outside the Rime directory")
+        }
+        return file
+    }
 
     private fun ensureBaseDir(): Boolean {
         if (baseDir != null && docIdPrefix != null) return true

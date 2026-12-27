@@ -119,6 +119,9 @@ public class RimeContext {
   // Retain the Chinese layout while a temporary keyboard is visible.
   @MainActor private var chineseLayout: KeyboardType?
   @MainActor private var isStartingKeyboardEngine = false
+  @MainActor private var keyboardDataLease: RimeDataAccess?
+  // One extension process can host several keyboards, but librime is process-wide.
+  @MainActor private static weak var keyboardEngineOwner: RimeContext?
   @MainActor private var isSelectingLayoutSchema = false
   @MainActor private var schemaBeforeNineGrid: String?
   @MainActor private var simplifiedModeKey = "traditionalization"
@@ -145,7 +148,7 @@ public extension RimeContext {
     self.userInputKey = ""
     self.selectCandidatePinyin = nil
     self.suggestions.removeAll(keepingCapacity: false)
-    if !isStartingKeyboardEngine {
+    if !isStartingKeyboardEngine, isRunning {
       Rime.shared.cleanComposition()
     }
   }
@@ -208,27 +211,76 @@ public extension RimeContext {
   /// RIME 启动
   /// 注意：仅用于键盘扩展调用
   @MainActor
-  func start(hasFullAccess: Bool, simplifiedModeKey: String = "traditionalization") async {
-    guard !isStartingKeyboardEngine, !isRunning else { return }
+  func start(hasFullAccess: Bool, simplifiedModeKey: String = "traditionalization",
+             lockWaitChanged: @MainActor (Bool) -> Void = { _ in }) async {
+    guard !isStartingKeyboardEngine, keyboardDataLease == nil else { return }
     isStartingKeyboardEngine = true
     self.simplifiedModeKey = simplifiedModeKey
+
+    defer { isStartingKeyboardEngine = false }
+    let waitDeadline = DispatchTime.now() + .milliseconds(1500)
+    var reportedWait = false
+    while keyboardDataLease == nil, !Task.isCancelled {
+      // Take over from a keyboard whose dismissal arrives after this one appears.
+      Self.keyboardEngineOwner?.shutdown()
+      do {
+        keyboardDataLease = try RimeDataAccess.acquire(create: hasFullAccess)
+        Self.keyboardEngineOwner = self
+      } catch is RimeDataAccess.Busy {
+        if !reportedWait, DispatchTime.now() >= waitDeadline {
+          reportedWait = true
+          lockWaitChanged(true)
+        }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+      } catch {
+        if reportedWait { lockWaitChanged(false) }
+        Logger.statistics.error("Keyboard dictionary lock: \(error.localizedDescription)")
+        return
+      }
+    }
+    if reportedWait { lockWaitChanged(false) }
+    guard !Task.isCancelled else {
+      keyboardDataLease = nil
+      return
+    }
 
     await Task.detached {
       Rime.shared.start(Rime.createTraits(
         sharedSupportDir: FileManager.appGroupSharedSupportDirectoryURL.path,
-        userDataDir: hasFullAccess ? FileManager.appGroupUserDataDirectoryURL.path : FileManager.sandboxUserDataDirectory.path
+        userDataDir: FileManager.appGroupUserDataDirectoryURL.path
       ))
     }.value
-
+    guard !Task.isCancelled else {
+      Rime.shared.shutdown()
+      keyboardDataLease = nil
+      return
+    }
     Rime.shared.setNotificationDelegate(self)
     // Restore the persisted user schema before applying the latest layout.
     isSelectingLayoutSchema = true
     Rime.shared.createSession()
     isSelectingLayoutSchema = false
-    setupRimeInputSchema()
+    guard isRunning else {
+      Rime.shared.shutdown()
+      keyboardDataLease = nil
+      return
+    }
+    schemaBeforeNineGrid = nil
+    let selectedUserSchema = setupRimeInputSchema()
     isStartingKeyboardEngine = false
-    if let chineseLayout {
-      applyKeyboardLayoutSchema(chineseLayout)
+    let selectedLayoutSchema: Bool
+    if let chineseLayout, chineseLayout.isChineseNineGrid {
+      selectedLayoutSchema = applyKeyboardLayoutSchema(chineseLayout)
+    } else {
+      selectedLayoutSchema = selectedUserSchema
+    }
+    if !selectedLayoutSchema {
+      // Keep the engine usable with librime's current schema.
+      Logger.statistics.error("Keyboard started without its preferred schema.")
+    }
+    if hasFullAccess && UserDefaults.hamster.overrideRimeDirectory {
+      // Each activation opens the current on-disk directory under the lease.
+      UserDefaults.hamster.overrideRimeDirectory = false
     }
 
     setAsciiMode(Rime.shared.isAsciiMode())
@@ -237,29 +289,25 @@ public extension RimeContext {
 
   /// RIME 关闭
   /// 注意：仅用于键盘扩展调用
+  @MainActor
   func shutdown() {
+    guard !isStartingKeyboardEngine, keyboardDataLease != nil else { return }
+    reset()
     Rime.shared.shutdown()
+    keyboardDataLease = nil
   }
 
   /// RIME 部署
   /// 注意：仅可用于主 App 调用
   func deployment(configuration: inout HamsterConfiguration) throws {
+    let lease = try RimeDataAccess.acquire()
+    defer { withExtendedLifetime(lease) {} }
     try FileManager.migrateLegacyRimeSyncDirectory()
-
-    // 判断是否需要覆盖键盘词库文件，如果为否，则先copy键盘词库文件至应用目录
-    if let overrideDictFiles = configuration.rime?.overrideDictFiles, overrideDictFiles == false {
-      let regex = configuration.rime?.regexOnOverrideDictFiles ?? []
-      do {
-        try FileManager.copyAppGroupUserDict(regex)
-      } catch {
-        Logger.statistics.error("RIME deploy error \(error.localizedDescription)")
-        throw error
-      }
-    }
 
     // 检测文件目录是否存在不存在，新建
     try FileManager.createDirectory(override: false, dst: FileManager.sandboxSharedSupportDirectory)
     try FileManager.createDirectory(override: false, dst: FileManager.sandboxUserDataDirectory)
+    try prepareSandboxUserData(configuration: configuration)
 
     if !isRunning {
       Rime.shared.start(Rime.createTraits(
@@ -334,9 +382,6 @@ public extension RimeContext {
 
     configuration = try HamsterConfigurationRepositories.shared.loadConfiguration()
 
-    // 键盘重新同步文件标志
-    UserDefaults.hamster.overrideRimeDirectory = true
-
     // 保存配置至 build/hamster.yaml
     // try? HamsterConfigurationRepositories.shared.saveToYAML(config: configuration, path: FileManager.hamsterConfigFileOnBuild)
 //    try? HamsterConfigurationRepositories.shared.saveToJSON(
@@ -349,13 +394,14 @@ public extension RimeContext {
     )
 
     // 将 Sandbox 目录下方案复制到AppGroup下
-    try FileManager.syncSandboxSharedSupportDirectoryToAppGroup(override: true)
-    try FileManager.syncSandboxUserDataDirectoryToAppGroup(override: true)
+    try publishSandboxToKeyboard()
   }
 
   /// RIME 同步
   /// 注意：仅可用于主 App 调用
   func syncRime(configuration: HamsterConfiguration) throws {
+    let lease = try RimeDataAccess.acquire()
+    defer { withExtendedLifetime(lease) {} }
     // 检测文件目录是否存在不存在，新建
     try FileManager.createDirectory(override: false, dst: FileManager.sandboxSharedSupportDirectory)
     try FileManager.createDirectory(override: false, dst: FileManager.sandboxUserDataDirectory)
@@ -372,16 +418,7 @@ public extension RimeContext {
       }
     }
 
-    // 判断是否需要覆盖键盘词库文件，如果为否，则先copy键盘词库文件至应用目录
-    if let overrideDictFiles = configuration.rime?.overrideDictFiles, overrideDictFiles == false {
-      let regex = configuration.rime?.regexOnOverrideDictFiles ?? []
-      do {
-        try FileManager.copyAppGroupUserDict(regex)
-      } catch {
-        Logger.statistics.error("RIME deploy error \(error.localizedDescription)")
-        throw error
-      }
-    }
+    try prepareSandboxUserData(configuration: configuration)
 
     if !isRunning {
       Rime.shared.start(Rime.createTraits(
@@ -389,12 +426,13 @@ public extension RimeContext {
         userDataDir: FileManager.sandboxUserDataDirectory.path
       ), maintenance: true, fullCheck: true)
     }
-    let handled = Rime.shared.API().syncUserData()
-    Logger.statistics.info("RIME sync userData handled: \(handled)")
+    // Use the same tasks as RimeSyncUserData, and check their results before publishing.
+    let api = Rime.shared.API()
+    let handled = api.runTask("installation_update")
+      && api.runTask("backup_config_files")
+      && api.runTask("user_dict_sync")
     Rime.shared.shutdown()
-
-    // 键盘重新同步文件标志
-    UserDefaults.hamster.overrideRimeDirectory = true
+    guard handled else { throw WanxiangSnapshot.Problem("RIME 同步失败，已保留键盘词库") }
 
     // 保存配置至 build/hamster.yaml
     // try? HamsterConfigurationRepositories.shared.saveToYAML(config: configuration, path: FileManager.hamsterConfigFileOnBuild)
@@ -408,13 +446,14 @@ public extension RimeContext {
     )
 
     // 将 Sandbox 目录下方案复制到AppGroup下
-    try FileManager.syncSandboxSharedSupportDirectoryToAppGroup(override: true)
-    try FileManager.syncSandboxUserDataDirectoryToAppGroup(override: true)
+    try publishSandboxToKeyboard()
   }
 
   /// RIME 重置
   /// 注意：仅可用于主 App 调用
   func restRime() throws {
+    let lease = try RimeDataAccess.acquire()
+    defer { withExtendedLifetime(lease) {} }
     // 重置输入方案目录
     do {
       try FileManager.initSandboxSharedSupportDirectory(override: true)
@@ -443,12 +482,28 @@ public extension RimeContext {
       self.latestSchema = nil
     }
 
-    // 键盘重新同步文件标志
-    UserDefaults.hamster.overrideRimeDirectory = true
-
     // 部署后将方案copy至AppGroup下供keyboard使用
-    try FileManager.syncSandboxSharedSupportDirectoryToAppGroup(override: true)
-    try FileManager.syncSandboxUserDataDirectoryToAppGroup(override: true)
+    try publishSandboxToKeyboard()
+  }
+
+  private func prepareSandboxUserData(configuration: HamsterConfiguration) throws {
+    // Main App operations use the sandbox, and its DB must be closed before copying.
+    Rime.shared.shutdown()
+    try RimeDataAccess.prepareUserData(
+      from: FileManager.appGroupUserDataDirectoryURL,
+      to: FileManager.sandboxUserDataDirectory,
+      overrideExtraDictionaries: configuration.rime?.overrideDictFiles ?? false
+    ) {
+      try FileManager.copyAppGroupUserDict(configuration.rime?.regexOnOverrideDictFiles ?? [])
+    }
+  }
+
+  private func publishSandboxToKeyboard() throws {
+    try RimeDataAccess.replaceItem(copying: FileManager.sandboxSharedSupportDirectory,
+                                   at: FileManager.appGroupSharedSupportDirectoryURL)
+    try RimeDataAccess.replaceItem(copying: FileManager.sandboxUserDataDirectory,
+                                   at: FileManager.appGroupUserDataDirectoryURL)
+    UserDefaults.hamster.overrideRimeDirectory = true
   }
 
   var isRunning: Bool {
@@ -460,20 +515,22 @@ public extension RimeContext {
 
 public extension RimeContext {
   /// 设置用户输入方案
-  @MainActor
-  func setupRimeInputSchema() {
+  @MainActor @discardableResult
+  func setupRimeInputSchema() -> Bool {
     let schema: RimeSchema
     if let currentSchema = currentSchema {
       schema = currentSchema
     } else {
       guard let currentSchema = selectSchemas.first else {
         Logger.statistics.error("rime select schemas is empty.")
-        return
+        // A newly created session uses librime's default schema.
+        return isRunning
       }
       schema = currentSchema
     }
     let handle = Rime.shared.setSchema(schema.schemaId)
     Logger.statistics.info("self.rimeEngine set schema: \(schema.schemaName), handle = \(handle)")
+    return handle
   }
 
   @MainActor @discardableResult
@@ -496,11 +553,11 @@ public extension RimeContext {
     return hadComposition
   }
 
-  @MainActor
-  private func applyKeyboardLayoutSchema(_ layout: KeyboardType) {
+  @MainActor @discardableResult
+  private func applyKeyboardLayoutSchema(_ layout: KeyboardType) -> Bool {
     let isNineGrid = layout.isChineseNineGrid
     let isRestoring = schemaBeforeNineGrid != nil && (layout.isChinesePrimaryKeyboard || layout.isCustom)
-    guard isNineGrid || isRestoring else { return }
+    guard isNineGrid || isRestoring else { return true }
     let activeSchemaID = Rime.shared.currentSchema()?.schemaId
     let deployedSchemaIDs: Set<String> = isNineGrid ? Set(Rime.shared.getSchemas().map(\.schemaId)) : []
     let desiredSchemaID = KeyboardLayoutSchema.desiredSchema(
@@ -512,11 +569,12 @@ public extension RimeContext {
 
     if isNineGrid, desiredSchemaID.map(KeyboardLayoutSchema.isNineGrid) != true {
       Logger.statistics.warning("T9 schema is unavailable for the nine-grid layout.")
+      return false
     }
-    guard let desiredSchemaID else { return }
+    guard let desiredSchemaID else { return false }
     if desiredSchemaID == activeSchemaID {
       if isRestoring { schemaBeforeNineGrid = nil }
-      return
+      return true
     }
 
     let traditional = Rime.shared.simplifiedChineseMode(key: simplifiedModeKey)
@@ -525,8 +583,10 @@ public extension RimeContext {
     if Rime.shared.setSchema(desiredSchemaID) {
       schemaBeforeNineGrid = isRestoring ? nil : (schemaBeforeNineGrid ?? activeSchemaID)
       Rime.shared.setSimplifiedChineseMode(key: simplifiedModeKey, value: traditional)
+      return true
     } else {
       Logger.statistics.error("Could not select the schema for the keyboard layout.")
+      return false
     }
   }
 

@@ -297,7 +297,8 @@ static void rimeNotificationHandler(void *contextObject,
 
 // 获取 RimeLeversApi
 static RimeLeversApi *get_levers() {
-  return (RimeLeversApi *)(RimeFindModule("levers")->get_api());
+  RimeModule *module = RimeFindModule("levers");
+  return module && module->get_api ? (RimeLeversApi *)module->get_api() : NULL;
 }
 
 // RimeEngin 实现
@@ -360,6 +361,27 @@ static RimeLeversApi *get_levers() {
 
 - (BOOL)syncUserData {
   return RimeSyncUserData();
+}
+
+- (BOOL)backupUserDictionary:(NSString *)name {
+  RimeLeversApi *levers = get_levers();
+  return levers && levers->backup_user_dict && name.UTF8String && levers->backup_user_dict(name.UTF8String);
+}
+
+- (BOOL)restoreUserDictionary:(NSString *)snapshotPath {
+  RimeLeversApi *levers = get_levers();
+  return levers && levers->restore_user_dict && snapshotPath.UTF8String &&
+         levers->restore_user_dict(snapshotPath.UTF8String);
+}
+
+- (NSString *)userDictionarySnapshotDirectory {
+  char directory[4096] = {0};
+  RimeApi *api = rime_get_api();
+  if (!api || !RIME_API_AVAILABLE(api, get_user_data_sync_dir)) {
+    return nil;
+  }
+  api->get_user_data_sync_dir(directory, sizeof(directory) - 1);
+  return directory[0] ? [NSString stringWithUTF8String:directory] : nil;
 }
 
 - (RimeSessionId)createSession {

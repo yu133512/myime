@@ -395,6 +395,14 @@ class AppPrefs(
             const val CLIPBOARD_SUGGESTION_TIMEOUT = "clipboard_suggestion_timeout"
             const val CLIPBOARD_RETURN_AFTER_PASTE = "clipboard_return_after_paste"
         }
+        enum class Retention(override val stringRes: Int, val days: Int?) : PreferenceDelegateEnum {
+            DAY(R.string.clipboard_retention_day, 1),
+            WEEK(R.string.clipboard_retention_week, 7),
+            MONTH(R.string.clipboard_retention_month, 30),
+            FOREVER(R.string.clipboard_retention_forever, null),
+        }
+
+        val clipboardRetention = enum(R.string.clipboard_retention, "clipboard_retention", Retention.MONTH)
         val clipboardListening = switch(R.string.clipboard_listening, CLIPBOARD_LISTENING, true)
         val clipboardLimit = int(
             R.string.clipboard_limit,

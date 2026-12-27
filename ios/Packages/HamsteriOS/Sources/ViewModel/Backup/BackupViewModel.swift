@@ -7,6 +7,7 @@
 
 import Foundation
 import HamsterKeyboardKit
+import HamsterKit
 import OSLog
 import ProgressHUD
 import ZIPFoundation
@@ -48,12 +49,13 @@ public class BackupViewModel {
   func backup() async {
     await ProgressHUD.animate("软件备份中，请等待……", interaction: false)
     do {
-      try makeBackup()
+      let lease = try RimeDataAccess.acquire()
+      try lease.withLease { try makeBackup() }
       loadBackupFiles()
       await ProgressHUD.success("备份成功", interaction: false, delay: 1.5)
     } catch {
       Logger.statistics.error("App backup error: \(error.localizedDescription)")
-      await ProgressHUD.failed("备份失败")
+      await ProgressHUD.failed(error is RimeDataAccess.Busy ? error.localizedDescription : "备份失败")
     }
   }
 
@@ -62,29 +64,43 @@ public class BackupViewModel {
     await ProgressHUD.animate("恢复中，请等待……", interaction: false)
     let selectRestoreFileURL = fileInfo.url
     do {
-      // 解压zip
-      if FileManager.default.fileExists(atPath: FileManager.tempBackupDirectory.path) {
-        try FileManager.default.removeItem(at: FileManager.tempBackupDirectory)
+      let lease = try RimeDataAccess.acquire()
+      try lease.withLease {
+        let files = FileManager.default
+        let staging = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: staging) }
+        try files.unzipItem(at: selectRestoreFileURL, to: staging)
+
+        let backup = staging.appendingPathComponent(FileManager.tempBackupDirectory.lastPathComponent, isDirectory: true)
+        let rime = backup.appendingPathComponent(FileManager.tempUserDataDirectory.deletingLastPathComponent().lastPathComponent)
+        let sharedSupport = rime.appendingPathComponent(FileManager.tempSharedSupportDirectory.lastPathComponent)
+        let userData = rime.appendingPathComponent(FileManager.tempUserDataDirectory.lastPathComponent)
+        let appConfiguration = userData.appendingPathComponent("hamster.app.yaml")
+        let appConfig: HamsterConfiguration?
+        if files.fileExists(atPath: appConfiguration.path) {
+          appConfig = try HamsterConfigurationRepositories.shared.loadFromYAML(appConfiguration)
+          try files.removeItem(at: appConfiguration)
+        } else {
+          appConfig = nil
+        }
+
+        let restoredKeyboard = try RimeDataAccess.restoreKeyboardUserDictionaries(
+          from: userData, to: FileManager.appGroupUserDataDirectoryURL
+        ) {
+          try RimeDataAccess.replaceItem(copying: sharedSupport, at: FileManager.sandboxSharedSupportDirectory)
+          try RimeDataAccess.replaceItem(copying: userData, at: FileManager.sandboxUserDataDirectory)
+        }
+        if restoredKeyboard { UserDefaults.hamster.overrideRimeDirectory = true }
+        if let appConfig {
+          HamsterAppDependencyContainer.shared.applicationConfiguration = appConfig
+        }
       }
-
-      try FileManager.default.unzipItem(at: selectRestoreFileURL, to: FileManager.default.temporaryDirectory)
-
-      // 检测 UI 配置文件是否存在，存在则恢复
-      let appConfiguration = FileManager.tempUserDataDirectory.appendingPathComponent("hamster.app.yaml")
-      if FileManager.default.fileExists(atPath: appConfiguration.path) {
-        let appConfig = try HamsterConfigurationRepositories.shared.loadFromYAML(appConfiguration)
-        HamsterAppDependencyContainer.shared.applicationConfiguration = appConfig
-        try FileManager.default.removeItem(at: appConfiguration)
-      }
-
-      // 恢复输入方案
-      try FileManager.copyDirectory(override: true, src: FileManager.tempSharedSupportDirectory, dst: FileManager.sandboxSharedSupportDirectory)
-      try FileManager.copyDirectory(override: true, src: FileManager.tempUserDataDirectory, dst: FileManager.sandboxUserDataDirectory)
 
       await ProgressHUD.success("恢复成功, 请重新部署。", delay: 1.5)
     } catch {
       Logger.statistics.error("App restore error: \(error.localizedDescription)")
-      await ProgressHUD.failed("恢复失败")
+      await ProgressHUD.failed(error is RimeDataAccess.Busy ? error.localizedDescription : "恢复失败")
     }
   }
 
@@ -106,6 +122,10 @@ public class BackupViewModel {
     // copy 当前输入方案
     try FileManager.copyDirectory(override: true, src: FileManager.sandboxSharedSupportDirectory, dst: FileManager.tempSharedSupportDirectory)
     try FileManager.copyDirectory(override: true, src: FileManager.sandboxUserDataDirectory, dst: FileManager.tempUserDataDirectory)
+    try RimeDataAccess.prepareUserData(
+      from: FileManager.appGroupUserDataDirectoryURL, to: FileManager.tempUserDataDirectory,
+      overrideExtraDictionaries: true, copyExtraDictionaries: {}
+    )
 
     // 读取 UI 操作产生的配置，并保存至备份文件夹
     if let appConfig = try? HamsterConfigurationRepositories.shared.loadAppConfigurationFromUserDefaults() {

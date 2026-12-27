@@ -23,9 +23,11 @@ class CString {
 
  public:
   CString(JNIEnv* env, jstring str)
-      : env_(env), str_(str), chr_(env->GetStringUTFChars(str, nullptr)) {}
+      : env_(env), str_(str), chr_(str ? env->GetStringUTFChars(str, nullptr) : nullptr) {}
 
-  ~CString() { env_->ReleaseStringUTFChars(str_, chr_); }
+  ~CString() {
+    if (chr_) env_->ReleaseStringUTFChars(str_, chr_);
+  }
 
   operator std::string() { return chr_; }
 

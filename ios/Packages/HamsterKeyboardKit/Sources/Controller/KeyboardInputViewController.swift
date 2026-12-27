@@ -51,6 +51,22 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   private var clipboardSettingsChanges: AnyCancellable?
   private var clipboardLastChange: ClipboardChangeCursor?
   private var clipboardRecordingEnabled: Bool?
+  private var rimeStartup: Task<Void, Never>?
+  private var rimeStartupPending = false
+  private var rimeStartRequested = false
+  private var rimeVisible = false
+  private var rimeHostInBackground = false
+  private weak var rimeWaitMessage: UILabel?
+  private var pendingInput = RimeStartupInputQueue<(layout: KeyboardType, action: @MainActor () -> Void)>()
+  private var pendingDocument: UUID?
+  private var lastRimeTextInput: ObjectIdentifier?
+  private var inputTargetVersion = UUID()
+  private var replayInputLayout: KeyboardType?
+
+  private var inputLayout: KeyboardType { replayInputLayout ?? keyboardContext.keyboardType }
+  var isChineseInputLayout: Bool {
+    inputLayout.isChinesePrimaryKeyboard || inputLayout.isChineseNineGrid || inputLayout.isCustom
+  }
 
   // MARK: - View Controller Lifecycle ViewController 生命周期
 
@@ -75,6 +91,8 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
 
   override open func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
+    rimeVisible = true
+    rimeHostInBackground = false
     setupRIME()
     viewWillSetupKeyboard()
     viewWillSyncWithContext()
@@ -99,6 +117,8 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
 
   override open func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
+    rimeVisible = false
+    shutdownRIME()
     closeAIPanel()
     lastAITextInput = nil
     voiceVisible = false
@@ -146,6 +166,13 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     .sink { [weak self] notification in
       guard let self else { return }
       self.voiceHostIsActive = notification.name == .NSExtensionHostDidBecomeActive
+      if notification.name == .NSExtensionHostDidEnterBackground {
+        self.rimeHostInBackground = true
+        self.shutdownRIME()
+      } else if notification.name == .NSExtensionHostDidBecomeActive {
+        self.rimeHostInBackground = false
+        if self.rimeVisible { self.setupRIME() }
+      }
       if !self.voiceHostIsActive { self.closeAIPanel() }
       if self.voiceHostIsActive && self.voiceVisible {
         self.insertVoiceResult()
@@ -192,6 +219,12 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
 
   private func showVoiceMessage(_ message: String) {
     voiceMessage?.removeFromSuperview()
+    let label = showKeyboardMessage(message)
+    voiceMessage = label
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak label] in label?.removeFromSuperview() }
+  }
+
+  private func showKeyboardMessage(_ message: String) -> UILabel {
     let label = UILabel()
     label.translatesAutoresizingMaskIntoConstraints = false
     label.backgroundColor = .secondarySystemBackground
@@ -204,7 +237,6 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     label.layer.masksToBounds = true
     label.text = message
     view.addSubview(label)
-    voiceMessage = label
     NSLayoutConstraint.activate([
       label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
       label.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
@@ -212,7 +244,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
       label.heightAnchor.constraint(greaterThanOrEqualToConstant: 54),
     ])
     UIAccessibility.post(notification: .announcement, argument: message)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak label] in label?.removeFromSuperview() }
+    return label
   }
 
   private func startClipboardCapture() {
@@ -736,12 +768,14 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   /// 当文档中的选择即将发生变化时，通知输入委托。
   override open func selectionWillChange(_ textInput: UITextInput?) {
     super.selectionWillChange(textInput)
+    updateRimeInputTarget(textInput)
     resetAutocomplete()
   }
 
   /// 当文档中的选择发生变化时，通知输入委托。
   override open func selectionDidChange(_ textInput: UITextInput?) {
     super.selectionDidChange(textInput)
+    updateRimeInputTarget(textInput)
     updateAITarget(textInput)
     resetAutocomplete()
   }
@@ -751,6 +785,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   ///   * textInput: 采用 UITextInput 协议的文档实例。
   override open func textWillChange(_ textInput: UITextInput?) {
     super.textWillChange(textInput)
+    updateRimeInputTarget(textInput)
 
     // fix: 键盘跟随环境显示数字键盘
     if let keyboardType = textDocumentProxy.keyboardType, keyboardType.isNumberType {
@@ -768,6 +803,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   ///   * textInput: 采用 UITextInput 协议的文档实例。
   override open func textDidChange(_ textInput: UITextInput?) {
     super.textDidChange(textInput)
+    updateRimeInputTarget(textInput)
     updateAITarget(textInput)
     if textDocumentProxy.isSecureTextEntry == true {
       viewIfLoaded?.subviews.compactMap { $0 as? KeyboardRootView }.forEach { $0.closeClipboardPanel() }
@@ -785,10 +821,13 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   // MARK: - Implementations KeyboardController
 
   open func adjustTextPosition(byCharacterOffset offset: Int) {
+    if deferStartupInput({ [weak self] in self?.adjustTextPosition(byCharacterOffset: offset) }) { return }
     textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
   }
 
   open func deleteBackward() {
+    if undoStartupCharacter() { return }
+    if deferStartupInput({ [weak self] in self?.deleteBackward() }) { return }
     guard !rimeContext.userInputKey.isEmpty else {
       // 获取光标前后上下文，用于删除需要光标居中的符号
       let beforeInput = self.textDocumentProxy.documentContextBeforeInput ?? ""
@@ -805,7 +844,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     }
 
     // 拼音九宫格处理
-    if keyboardContext.keyboardType.isChineseNineGrid {
+    if inputLayout.isChineseNineGrid {
       if let selectCandidatePinyin = rimeContext.selectCandidatePinyin {
         if let t9pinyin = pinyinToT9Mapping[selectCandidatePinyin.0] {
           let handled = rimeContext.tryHandleReplaceInputTexts(t9pinyin, startPos: selectCandidatePinyin.1, count: selectCandidatePinyin.2)
@@ -821,10 +860,13 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   }
 
   open func deleteBackward(times: Int) {
+    if times == 1, undoStartupCharacter() { return }
+    if deferStartupInput({ [weak self] in self?.deleteBackward(times: times) }) { return }
     textDocumentProxy.deleteBackward(times: times)
   }
 
   open func insertSymbol(_ symbol: Symbol) {
+    if deferStartupInput({ [weak self] in self?.insertSymbol(symbol) }, isCharacter: true) { return }
     // 检测是否需要顶字上屏
     if !rimeContext.userInputKey.isEmpty {
       // 内嵌模式需要先清空
@@ -832,8 +874,9 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
         self.textDocumentProxy.setMarkedText("", selectedRange: NSMakeRange(0, 0))
       }
       // fix: 内嵌模式问题
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.001) { [weak self] in
-        guard let self = self else { return }
+      let version = inputTargetVersion
+      let insert: @MainActor () -> Void = { [weak self] in
+        guard let self, self.isCurrentInputTarget(version: version) else { return }
         // 顶码上屏
         if keyboardContext.swipePaging {
           if let firstCandidate = self.rimeContext.suggestions.first {
@@ -847,6 +890,11 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
         self.rimeContext.reset()
         self.insertTextPatch(symbol.char)
       }
+      if replayInputLayout != nil {
+        insert()
+      } else {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.001) { insert() }
+      }
       return
     }
 
@@ -854,7 +902,11 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   }
 
   open func insertText(_ text: String) {
-    if keyboardContext.keyboardType.isAlphabetic {
+    let directNineGridSymbol = inputLayout.isChineseNineGrid && text == "@"
+    if deferStartupInput({ [weak self] in self?.insertText(text) },
+                         requiresEngine: isChineseInputLayout && !directNineGridSymbol,
+                         isCharacter: true) { return }
+    if inputLayout.isAlphabetic {
       textDocumentProxy.insertText(text)
       return
     }
@@ -865,16 +917,20 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     //  return
     // }
 
-    if keyboardContext.keyboardType.isChineseNineGrid {
-      if text == "@", rimeContext.userInputKey.isEmpty {
+    if inputLayout.isChineseNineGrid {
+      if directNineGridSymbol, rimeContext.userInputKey.isEmpty {
         insertTextPatch(text)
         return
       }
-      guard rimeContext.isRunning else { return }
+      if !rimeContext.isRunning {
+        // On failed startup, preserve the queued T9 digit codes as literal input.
+        if replayInputLayout != nil { insertTextPatch(text) }
+        return
+      }
     }
 
     // rime 引擎处理
-    let handled = rimeContext.tryHandleInputText(text)
+    let handled = rimeContext.isRunning && rimeContext.tryHandleInputText(text)
     if !handled {
       Logger.statistics.error("Rime did not handle keyboard input.")
       insertTextPatch(text)
@@ -930,7 +986,11 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
   }
 
   open func insertRimeKeyCode(_ keyCode: Int32) {
-    guard rimeContext.tryHandleInputCode(keyCode) else {
+    if keyCode == XK_BackSpace, undoStartupCharacter() { return }
+    if deferStartupInput({ [weak self] in self?.insertRimeKeyCode(keyCode) },
+                         requiresEngine: isChineseInputLayout && keyCode != XK_BackSpace,
+                         isCharacter: keyCode == XK_space) { return }
+    guard !inputLayout.isAlphabetic, rimeContext.isRunning, rimeContext.tryHandleInputCode(keyCode) else {
       tryHandleSpecificCode(keyCode)
       return
     }
@@ -1160,6 +1220,9 @@ private extension KeyboardInputViewController {
    RIME 引擎设置
    */
   func setupRIME() {
+    guard !rimeHostInBackground, !rimeStartRequested else { return }
+    rimeStartRequested = true
+    rimeStartupPending = true
     let configuration = keyboardContext.hamsterConfiguration
     if let maximumNumberOfCandidateWords = configuration?.rime?.maximumNumberOfCandidateWords {
       rimeContext.setMaximumNumberOfCandidateWords(maximumNumberOfCandidateWords)
@@ -1169,17 +1232,110 @@ private extension KeyboardInputViewController {
     }
 
     let simplifiedModeKey = configuration?.rime?.keyValueOfSwitchSimplifiedAndTraditional ?? "traditionalization"
-    Task { [weak self] in
-      await self?.rimeContext.start(hasFullAccess: true, simplifiedModeKey: simplifiedModeKey)
+    let previous = rimeStartup
+    let fullAccess = hasFullAccess
+    rimeStartup = Task { [weak self] in
+      await previous?.value
+      guard !Task.isCancelled, let self else { return }
+      await self.rimeContext.start(hasFullAccess: fullAccess, simplifiedModeKey: simplifiedModeKey) { waiting in
+        guard !Task.isCancelled else { return }
+        if waiting {
+          self.rimeWaitMessage = self.showKeyboardMessage("词库更新中，请稍候")
+        } else {
+          self.rimeWaitMessage?.removeFromSuperview()
+        }
+      }
+      guard !Task.isCancelled else { return }
+      self.rimeStartupPending = false
+      self.replayStartupInput()
     }
   }
 
   func shutdownRIME() {
-    /// 停止引擎，触发自造词等数据落盘
+    rimeStartup?.cancel()
+    rimeStartupPending = false
+    rimeStartRequested = false
+    rimeWaitMessage?.removeFromSuperview()
+    clearStartupInput()
+    lastRimeTextInput = nil
+    rimeContext.resetCommitText()
     rimeContext.shutdown()
+  }
 
-    /// 重新启动引擎
-    /// rimeContext.start(hasFullAccess: hasFullAccess)
+  private func clearStartupInput() {
+    pendingInput.removeAll()
+    pendingDocument = nil
+    inputTargetVersion = UUID()
+  }
+
+  private func updateRimeInputTarget(_ textInput: UITextInput? = nil) {
+    guard rimeStartupPending else { return }
+    if let textInput {
+      let identifier = ObjectIdentifier(textInput as AnyObject)
+      if let lastRimeTextInput, lastRimeTextInput != identifier { clearStartupInput() }
+      lastRimeTextInput = identifier
+    }
+    if let pendingDocument, pendingDocument != textDocumentProxy.documentIdentifier { clearStartupInput() }
+  }
+
+  /// Keys typed with a running engine only need the version, which changes when the keyboard closes.
+  private func isCurrentInputTarget(_ document: UUID? = nil, version: UUID) -> Bool {
+    rimeVisible && !rimeHostInBackground && version == inputTargetVersion
+      && (document == nil || document == textDocumentProxy.documentIdentifier)
+  }
+
+  private func undoStartupCharacter() -> Bool {
+    guard rimeStartupPending else { return false }
+    updateRimeInputTarget()
+    return pendingInput.undoLastCharacter()
+  }
+
+  func deferStartupInput(_ action: @escaping @MainActor () -> Void, requiresEngine: Bool = false,
+                         isCharacter: Bool = false) -> Bool {
+    guard rimeStartupPending else { return false }
+    updateRimeInputTarget()
+    guard requiresEngine || !pendingInput.isEmpty else { return false }
+    pendingDocument = textDocumentProxy.documentIdentifier
+    if !pendingInput.append((inputLayout, action), isCharacter: isCharacter), rimeWaitMessage == nil {
+      showVoiceMessage("按键等待队列已满，请稍候")
+    }
+    return true
+  }
+
+  private func replayStartupInput() {
+    guard let document = pendingDocument else { return }
+    let version = inputTargetVersion
+    var queued = pendingInput
+    pendingInput.removeAll()
+    defer {
+      pendingDocument = nil
+      replayInputLayout = nil
+      _ = rimeContext.updateKeyboardLayout(keyboardContext.keyboardType)
+    }
+    queued.replay(engineAvailable: rimeContext.isRunning) { input, engineAvailable in
+      guard isCurrentInputTarget(document, version: version) else { return false }
+      replayInputLayout = input.layout
+      if engineAvailable { _ = rimeContext.updateKeyboardLayout(input.layout) }
+      input.action()
+      guard isCurrentInputTarget(document, version: version) else {
+        rimeContext.resetCommitText()
+        rimeContext.reset()
+        return false
+      }
+      // Deliver each commit before the next key updates the engine's commit buffer.
+      if let text = takeRimeCommit() {
+        textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
+        if isCurrentInputTarget(document, version: version) { insertTextPatch(text) }
+      }
+      return true
+    }
+  }
+
+  private func takeRimeCommit() -> String? {
+    let text = rimeContext.commitText
+    guard !text.isEmpty else { return nil }
+    rimeContext.resetCommitText()
+    return inputLayout.isChineseNineGrid ? text.replaceT9pinyin : text
   }
 
   /// Combine 观测 RIME 引擎中的用户输入及上屏文字
@@ -1189,21 +1345,11 @@ private extension KeyboardInputViewController {
       .sink { [weak self] inputText in
         guard let self = self else { return }
 
-        // 获取与清空在一起，防止重复上屏
-        var commitText = self.rimeContext.commitText
-        self.rimeContext.resetCommitText()
-
-        // 写入上屏文字
-        if !commitText.isEmpty {
-          // 九宫格编码转换
-          if keyboardContext.keyboardType.isChineseNineGrid {
-            commitText = commitText.replaceT9pinyin
-          }
-
+        let version = self.inputTargetVersion
+        if let commitText = self.takeRimeCommit() {
           self.textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
-
-          // 写入 userInputKey
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.001) {
+            guard self.isCurrentInputTarget(version: version) else { return }
             self.insertTextPatch(commitText)
           }
         }
@@ -1213,7 +1359,8 @@ private extension KeyboardInputViewController {
 
         // 写入 userInputKey
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.001) {
-          guard inputText == self.rimeContext.userInputKey else { return }
+          guard self.isCurrentInputTarget(version: version),
+                inputText == self.rimeContext.userInputKey else { return }
           if self.keyboardContext.keyboardType.isChineseNineGrid {
             let t9UserInputKey = self.rimeContext.t9UserInputKey
             self.textDocumentProxy.setMarkedText(t9UserInputKey, selectedRange: NSMakeRange(t9UserInputKey.utf8.count, 0))

@@ -6,6 +6,7 @@
 package com.osfans.trime.core
 
 import kotlinx.coroutines.flow.SharedFlow
+import java.io.File
 
 interface RimeApi {
     val messageFlow: SharedFlow<RimeMessage<*>>
@@ -29,6 +30,10 @@ interface RimeApi {
     suspend fun updateConfig()
 
     suspend fun syncUserData(): Boolean
+
+    suspend fun transferWanxiangDictionary(workspace: File, incoming: File?): File
+
+    suspend fun <T> accessUserDictionary(block: () -> T): T
 
     suspend fun processKey(
         value: Int,

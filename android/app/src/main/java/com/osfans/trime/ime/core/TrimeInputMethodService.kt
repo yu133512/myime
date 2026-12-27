@@ -41,6 +41,7 @@ import com.osfans.trime.core.RimeKeyMapping
 import com.osfans.trime.core.RimeMessage
 import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.daemon.RimeSession
+import com.osfans.trime.data.db.ClipboardHelper
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.prefs.PreferenceDelegate
 import com.osfans.trime.data.prefs.PreferenceDelegateProvider
@@ -201,6 +202,12 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
                 ThemeManager.addOnChangedListener(onThemeChangeListener)
                 ColorManager.addOnChangedListener(onColorChangeListener)
             }
+            // The keyboard can be shown before the theme is ready, in which case
+            // onCreateInputView left it empty and the framework won't ask again.
+            val editorInfo: EditorInfo? = currentInputEditorInfo
+            if (inputView == null && isInputViewShown && editorInfo != null) {
+                onStartInputView(editorInfo, false)
+            }
         }
         InputFeedbackManager.init(this)
         registerReceiver()
@@ -260,9 +267,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
                                     if (it.value.value > 0) {
                                         runCatching {
                                             commitText(Character.toString(it.value.value))
-                                        }.getOrElse { t -> Timber.w(t, "Unhandled Virtual KeyEvent: $it") }
+                                        }.getOrElse { Timber.w("Unhandled virtual key") }
                                     } else {
-                                        Timber.w("Unhandled Virtual KeyEvent: $it")
+                                        Timber.w("Unhandled virtual key")
                                     }
                                 }
                             }
@@ -281,9 +288,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
                             if (!it.modifiers.release && it.value.value > 0) {
                                 runCatching {
                                     commitText(Character.toString(it.value.value))
-                                }.getOrElse { t -> Timber.w(t, "Unhandled Rime KeyEvent: $it") }
+                                }.getOrElse { Timber.w("Unhandled Rime key") }
                             } else {
-                                Timber.w("Unhandled Rime KeyEvent: $it")
+                                Timber.w("Unhandled Rime key")
                             }
                         }
                     }
@@ -536,6 +543,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         attribute: EditorInfo,
         restarting: Boolean,
     ) {
+        ClipboardHelper.setInputType(attribute.inputType)
         composingText = ""
         Timber.d("onStartInput: restarting=$restarting")
         val isNullType = attribute.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL
@@ -568,6 +576,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         restarting: Boolean,
     ) {
         Timber.d("onStartInputView: restarting=$restarting")
+        if (inputView == null) themeScope?.let { replaceInputViews(it) }
         InputFeedbackManager.startInput()
         postRimeJob {
             updateRimeOption(this)
@@ -587,6 +596,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
                 candidatesView?.updateCursorAnchor(contentSize)
             }
         }
+    }
+
+    override fun onFinishInput() {
+        super.onFinishInput()
+        ClipboardHelper.setInputType(InputType.TYPE_NULL)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -748,7 +762,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             }
             return true
         }
-        Timber.d("Skipped KeyEvent: $event")
+        Timber.d("Skipped key event")
         return false
     }
 

@@ -46,7 +46,9 @@ class Rime {
     RIME_STRUCT(RimeTraits, trime_traits)
     trime_traits.shared_data_dir = sharedDir;
     trime_traits.user_data_dir = userDir;
-    trime_traits.log_dir = "";  // set empty log_dir to log to logcat only
+    // librime can log raw input and learned phrases, including on error paths.
+    trime_traits.min_log_level = 3;
+    trime_traits.log_dir = "";
     trime_traits.app_name = "rime.trime";
     trime_traits.distribution_name = "Trime";
     trime_traits.distribution_code_name = "trime";
@@ -145,6 +147,12 @@ class Rime {
   std::string rawInput() {
     auto cStr = rime->get_input(session());
     return cStr ? cStr : "";
+  }
+
+  bool setInput(const char* input) {
+    if (!rime || !input || !RIME_API_AVAILABLE(rime, set_input)) return false;
+    const auto id = session();
+    return id && rime->set_input(id, input);
   }
 
   size_t caretPosition() { return rime->get_caret_pos(session()); }
@@ -272,6 +280,20 @@ Java_com_osfans_trime_core_Rime_exitRime(JNIEnv* env, jclass /* thiz */) {
   Rime::Instance().exit();
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_osfans_trime_core_Rime_joinRimeMaintenance(JNIEnv* env, jclass) {
+  auto* api = rime_get_api();
+  try {
+    if (api && api->join_maintenance_thread) {
+      api->join_maintenance_thread();
+      return;
+    }
+  } catch (...) {
+    // Report the failure through JNI so Kotlin can keep the previous database.
+  }
+  throwJavaException(env, "Unable to finish Rime maintenance");
+}
+
 // deployment
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_osfans_trime_core_Rime_deployRimeSchemaFile(JNIEnv* env,
@@ -375,6 +397,16 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_osfans_trime_core_Rime_getRimeRawInput(JNIEnv* env,
                                                 jclass /* thiz */) {
   return env->NewStringUTF(Rime::Instance().rawInput().data());
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_osfans_trime_core_Rime_setRimeRawInput(JNIEnv* env, jclass, jstring input) {
+  CString raw_input(env, input);
+  try {
+    return Rime::Instance().setInput(*raw_input);
+  } catch (...) {
+    return JNI_FALSE;
+  }
 }
 
 extern "C" JNIEXPORT jint JNICALL

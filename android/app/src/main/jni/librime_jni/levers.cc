@@ -8,7 +8,50 @@
 #include "objconv.h"
 
 static RimeLeversApi* rime_get_levers_api() {
-  return (RimeLeversApi*)rime_get_api()->find_module("levers")->get_api();
+  auto* api = rime_get_api();
+  auto* module = api && api->find_module ? api->find_module("levers") : nullptr;
+  return module && module->get_api ? (RimeLeversApi*)module->get_api() : nullptr;
+}
+
+// Called on the Rime dispatcher with the normal session closed.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_osfans_trime_data_userdict_UserDictManager_beginSnapshotWorkspace(
+    JNIEnv* env, jclass, jstring shared_dir, jstring user_dir) {
+  auto* api = rime_get_api();
+  if (!api || !shared_dir || !user_dir || !api->initialize ||
+      !api->deployer_initialize || !RIME_API_AVAILABLE(api, run_task)) {
+    return JNI_FALSE;
+  }
+  CString shared(env, shared_dir);
+  if (!*shared) return JNI_FALSE;
+  CString user(env, user_dir);
+  if (!*user) return JNI_FALSE;
+  RIME_STRUCT(RimeTraits, traits);
+  traits.shared_data_dir = *shared;
+  traits.user_data_dir = *user;
+  traits.distribution_name = "Trime";
+  traits.distribution_code_name = "trime";
+  try {
+    api->initialize(&traits);
+    api->deployer_initialize(&traits);
+    return api->run_task("installation_update");
+  } catch (...) {
+    return JNI_FALSE;
+  }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_osfans_trime_data_userdict_UserDictManager_snapshotDirectory(
+    JNIEnv* env, jclass) {
+  char directory[4096]{};
+  auto* api = rime_get_api();
+  if (!api || !RIME_API_AVAILABLE(api, get_user_data_sync_dir)) return nullptr;
+  try {
+    api->get_user_data_sync_dir(directory, sizeof(directory) - 1);
+    return directory[0] ? env->NewStringUTF(directory) : nullptr;
+  } catch (...) {
+    return nullptr;
+  }
 }
 
 class SwitcherSettings {
@@ -73,14 +116,6 @@ class SwitcherSettings {
     return result;
   }
 
-  bool backupUserDict(std::string_view dictName) {
-    return levers->backup_user_dict(dictName.data());
-  }
-
-  bool restoreUserDict(std::string_view snapshotFile) {
-    return levers->restore_user_dict(snapshotFile.data());
-  }
-
   int exportUserDict(std::string_view dictName, std::string_view textFile) {
     return levers->export_user_dict(dictName.data(), textFile.data());
   }
@@ -126,15 +161,27 @@ Java_com_osfans_trime_data_userdict_UserDictManager_getUserDictList(
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_osfans_trime_data_userdict_UserDictManager_backupUserDict(
     JNIEnv* env, jclass clazz, jstring dict_name) {
-  SwitcherSettings switcher;
-  return switcher.backupUserDict(*CString(env, dict_name));
+  auto* levers = rime_get_levers_api();
+  CString name(env, dict_name);
+  if (!levers || !levers->backup_user_dict || !*name) return JNI_FALSE;
+  try {
+    return levers->backup_user_dict(*name);
+  } catch (...) {
+    return JNI_FALSE;
+  }
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_osfans_trime_data_userdict_UserDictManager_restoreUserDict(
     JNIEnv* env, jclass clazz, jstring snapshot_file) {
-  SwitcherSettings switcher;
-  return switcher.restoreUserDict(*CString(env, snapshot_file));
+  auto* levers = rime_get_levers_api();
+  CString path(env, snapshot_file);
+  if (!levers || !levers->restore_user_dict || !*path) return JNI_FALSE;
+  try {
+    return levers->restore_user_dict(*path);
+  } catch (...) {
+    return JNI_FALSE;
+  }
 }
 
 extern "C" JNIEXPORT jint JNICALL

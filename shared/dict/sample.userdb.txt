@@ -1,0 +1,9 @@
+# Rime user dictionary
+#@/db_name	wanxiang.userdb
+#@/db_type	userdb
+#@/rime_version	1.18.0
+#@/tick	28
+#@/user_id	myime-sample
+miāo shū fǎ 	喵输法	c=18 d=6 t=28
+xīng zhōu cí kù 	星舟词库	c=5 d=2 t=24
+yún miāo cè shì 	云喵测试	c=3 d=1 t=27

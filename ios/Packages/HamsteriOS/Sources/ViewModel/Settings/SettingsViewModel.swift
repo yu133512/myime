@@ -137,6 +137,14 @@ public class SettingsViewModel: ObservableObject {
           }
         ),
         .init(
+          icon: UIImage(systemName: "arrow.left.arrow.right"),
+          text: "词库同步",
+          accessoryType: .disclosureIndicator,
+          navigationAction: { [unowned self] in
+            self.mainViewModel.subViewSubject.send(.dictionarySync)
+          }
+        ),
+        .init(
           icon: UIImage(systemName: "doc.on.clipboard"),
           text: "剪贴板",
           accessoryType: .disclosureIndicator,

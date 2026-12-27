@@ -14,6 +14,11 @@ import UIKit
 public extension KeyboardInputViewController {
   /// 尝试处理键入的快捷指令
   func tryHandleShortcutCommand(_ command: ShortcutCommand) {
+    if case .dismissKeyboard = command {
+      dismissKeyboard()
+      return
+    }
+    if deferStartupInput({ [weak self] in self?.tryHandleShortcutCommand(command) }) { return }
     switch command {
     case .simplifiedTraditionalSwitch:
       self.switchTraditionalSimplifiedChinese()
@@ -63,8 +68,6 @@ public extension KeyboardInputViewController {
       self.pasteCommand()
     case .sendKeys(let keys):
       self.sendKeys(keys)
-    case .dismissKeyboard:
-      self.dismissKeyboard()
     default:
       break
     }
@@ -165,6 +168,8 @@ public extension KeyboardInputViewController {
 
   /// 向 RIME 引擎发送指定键
   func sendKeys(_ keys: String) {
+    if deferStartupInput({ [weak self] in self?.sendKeys(keys) }, requiresEngine: isChineseInputLayout) { return }
+    guard rimeContext.isRunning else { return }
     var keyList = keys.split(separator: "+").map { String($0) }
     guard let inputKey = keyList.popLast() else { return }
     guard let inputKeyCode = RimeContext.keyCodeMapping[inputKey] else {

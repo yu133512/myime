@@ -45,6 +45,9 @@ typedef uintptr_t RimeSessionId;
 
 - (BOOL)runTask:(NSString *)taskName;
 - (BOOL)syncUserData;
+- (BOOL)backupUserDictionary:(NSString *)name;
+- (BOOL)restoreUserDictionary:(NSString *)snapshotPath;
+- (nullable NSString *)userDictionarySnapshotDirectory;
 
 // Session management
 - (RimeSessionId)createSession;

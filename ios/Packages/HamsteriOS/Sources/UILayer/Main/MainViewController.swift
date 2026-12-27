@@ -167,6 +167,8 @@ extension MainViewController {
       showAIPage()
     case .clipboard:
       presentViewController(ClipboardHistoryViewController())
+    case .dictionarySync:
+      presentViewController(DictionarySyncViewController())
     case .keyboardSettings:
       presentKeyboardSettingsViewController()
     case .colorSchema:

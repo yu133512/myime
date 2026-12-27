@@ -75,6 +75,12 @@ object UserDictManager {
     }
 
     @JvmStatic
+    external fun beginSnapshotWorkspace(sharedDirectory: String, userDirectory: String): Boolean
+
+    @JvmStatic
+    external fun snapshotDirectory(): String?
+
+    @JvmStatic
     external fun getUserDictList(): Array<String>
 
     @JvmStatic

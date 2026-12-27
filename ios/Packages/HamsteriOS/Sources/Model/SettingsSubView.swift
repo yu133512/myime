@@ -22,6 +22,7 @@ public enum SettingsSubView: String {
   case keyboardSettings
 
   case clipboard
+  case dictionarySync
   case ai
   case voice
   
