@@ -18,6 +18,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
+import android.view.ViewConfiguration
+import com.osfans.trime.ime.voice.SpaceVoiceGesture
 import android.widget.TextView
 import androidx.core.view.children
 import androidx.core.view.updateLayoutParams
@@ -58,6 +60,7 @@ internal class WanxiangKeyboardView(
     private var shownInput: String? = null
     private var enter: TextView? = null
     private var deleteRepeat: Runnable? = null
+    private var cancelSpaceHold: (() -> Unit)? = null
     private var menu: PopupMenu? = null
 
     val boardHeight get() = context.dp(4 * 50 + 6)
@@ -91,6 +94,8 @@ internal class WanxiangKeyboardView(
     fun refreshColors() = rebuild()
 
     fun cancelGestures() {
+        cancelSpaceHold?.invoke()
+        cancelSpaceHold = null
         deleteRepeat?.let(::removeCallbacks)
         deleteRepeat = null
         menu?.dismiss()
@@ -273,7 +278,10 @@ internal class WanxiangKeyboardView(
                 rebuild()
             }
         }
-        row.key(keys[2].label, 2.1f, Role.Letter, tap = ::space)
+        val space = row.key(keys[2].label, 2.1f, Role.Letter, tap = ::space)
+        val userHold = keys[2].longClick
+        if (userHold != null) space.hold { listener.onAction(scope.theme.resolveAction(userHold)) }
+        else bindSpaceVoice(space)
         val main = if (ascii) "英" else "中"
         val other = if (ascii) "中" else "英"
         val label = SpannableString("$main$other").apply {
@@ -284,6 +292,45 @@ internal class WanxiangKeyboardView(
         val language = row.key(label, .85f, Role.Letter, tap = ::toggleAscii)
         language.contentDescription = if (ascii) "切到中文，长按切换布局" else "切到英文，长按切换布局"
         language.hold { layoutMenu(language) }
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun bindSpaceVoice(view: TextView) {
+        val gesture = SpaceVoiceGesture(ViewConfiguration.get(context).scaledTouchSlop)
+        val timeout = Runnable {
+            gesture.timeout {
+                service.startVoice(hold = true).also { if (it) feedback(view, longPress = true) }
+            }
+        }
+        cancelSpaceHold = {
+            view.removeCallbacks(timeout)
+            if (gesture.end()) service.cancelVoice()
+        }
+        view.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    gesture.down(event.x, event.y)
+                    view.postDelayed(timeout, SpaceVoiceGesture.HOLD_MS)
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    gesture.move(event.x, event.y)
+                    false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.removeCallbacks(timeout)
+                    if (gesture.end()) {
+                        view.isPressed = false
+                        if (event.actionMasked == MotionEvent.ACTION_UP) service.releaseVoiceHold()
+                        else service.cancelVoice()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                else -> false
+            }
+        }
     }
 
     private fun buildNumber() {

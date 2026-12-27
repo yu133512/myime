@@ -13,6 +13,9 @@ import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.ImageView
+import androidx.constraintlayout.widget.ConstraintLayout
+import com.osfans.trime.ime.voice.VoicePanel
+import com.osfans.trime.ime.voice.VoiceSession
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -165,6 +168,28 @@ class InputView(
 
     val keyboardView: View
 
+    private val voicePanel = VoicePanel(
+        service, scope, service::cancelVoice, service::deleteVoiceCharacter,
+        { service.finishVoice() }, { service.finishVoice(send = true) }, service::retryVoice,
+    ).apply { visibility = View.GONE }
+
+    fun updateVoiceAvailability(info: EditorInfo) = inputBar.updateVoiceAvailability(info)
+
+    internal fun renderVoice(state: VoiceSession.State) {
+        val visible = state.phase != VoiceSession.Phase.Keyboard
+        voicePanel.render(state)
+        voicePanel.visibility = if (visible) View.VISIBLE else View.GONE
+        // Keep the space key's original touch target alive until the finger goes up.
+        for (view in listOf(inputBar.view, windowManager.view, preedit.ui.root, popup.root)) {
+            view.alpha = if (visible) 0f else 1f
+            view.importantForAccessibility = if (visible) {
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            } else {
+                View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            }
+        }
+    }
+
     /** Restyles colors after a scheme switch without rebuilding the view tree. */
     fun refreshColors() {
         keyboardBackground.imageDrawable = scope.drawable("keyboard_background")
@@ -173,6 +198,7 @@ class InputView(
         inputBar.refreshColors()
         preedit.refreshColors()
         windowManager.refreshColors()
+        voicePanel.refreshColors()
     }
 
     init {
@@ -233,6 +259,12 @@ class InputView(
                         above(bottomPaddingSpace)
                     },
                 )
+                addView(voicePanel, ConstraintLayout.LayoutParams(0, 0).apply {
+                    startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+                    endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+                    topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+                    above(bottomPaddingSpace)
+                })
                 add(
                     bottomPaddingSpace,
                     lParams {
@@ -384,6 +416,7 @@ class InputView(
     fun handleInlineSuggestions(response: InlineSuggestionsResponse): Boolean = inputBar.handleInlineSuggestions(response)
 
     override fun onDetachedFromWindow() {
+        service.cancelVoice()
         ViewCompat.setOnApplyWindowInsetsListener(this, null)
         // cancel the notification job and clear all broadcast receivers,
         // implies that InputView should not be attached again after detached.

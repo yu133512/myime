@@ -22,6 +22,7 @@ sealed class SwitchOptionEntry(
             ThemeList,
             WanxiangNine,
             WanxiangFull,
+            Voice,
         }
     }
 

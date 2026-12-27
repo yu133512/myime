@@ -72,6 +72,9 @@ class SwitchOptionWindow(di: DI) :
                 SwitchOptionEntry.Static.Type.Keyboard,
             ),
         ))
+        if (service.canStartVoice()) {
+            add(SwitchOptionEntry.Static("语音", R.drawable.ic_voice_mic_24, SwitchOptionEntry.Static.Type.Voice))
+        }
         val schema = rime.run { statusCached.schemaId }
         if (theme.presetKeyboards[WanxiangLayout.NINE]?.wanxiangLayout == true && schema != WanxiangLayout.NINE) {
             add(SwitchOptionEntry.Static("切到九键", R.drawable.ic_baseline_keyboard_24, SwitchOptionEntry.Static.Type.WanxiangNine))
@@ -132,6 +135,11 @@ class SwitchOptionWindow(di: DI) :
                         }
 
                         SwitchOptionEntry.Static.Type.Keyboard -> AppUtils.launchMainToKeyboard(context)
+
+                        SwitchOptionEntry.Static.Type.Voice -> {
+                            windowManager.attachWindow(KeyboardWindow)
+                            service.startVoice()
+                        }
 
                         SwitchOptionEntry.Static.Type.WanxiangNine,
                         SwitchOptionEntry.Static.Type.WanxiangFull,

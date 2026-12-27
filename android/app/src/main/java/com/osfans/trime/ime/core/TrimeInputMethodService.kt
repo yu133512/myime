@@ -7,7 +7,15 @@ package com.osfans.trime.ime.core
 
 import android.annotation.SuppressLint
 import android.app.Dialog
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.app.KeyguardManager
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.RectF
@@ -52,6 +60,14 @@ import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.ime.composition.CandidatesView
 import com.osfans.trime.ime.keyboard.InputFeedbackManager
+import com.osfans.trime.ime.voice.VoiceEditor
+import com.osfans.trime.ime.voice.allowsVoice
+import com.osfans.trime.ime.voice.VoicePermissionActivity
+import com.osfans.trime.ime.voice.VoicePipeline
+import com.osfans.trime.ime.voice.VoiceSession
+import com.osfans.trime.ime.voice.hasMicrophonePermission
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.osfans.trime.receiver.RimeIntentReceiver
 import com.osfans.trime.util.any
 import com.osfans.trime.util.findSectionFrom
@@ -77,7 +93,148 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     private var preparationView: PreparationKeyboardView? = null
     private var preparationAscii = false
 
-    internal fun showImePicker() = inputMethodManager.showInputMethodPicker()
+    private val voiceHandler = Handler(Looper.getMainLooper())
+    private val voiceLimitToken = Any()
+    private val voicePipeline by lazy { VoicePipeline(applicationContext, voiceHandler) }
+    private var voicePipelineUsed = false
+    private var voiceOwnsComposition = false
+    private var boundEditor = 0L
+    private var hasEditorSelection = false
+    private var permissionSequence = 0L
+    private var permissionEditor: Pair<String, Int>? = null
+    private var permissionFeedback: VoiceSession.Retry? = null
+    private var knownPermissionDenial: VoiceSession.Retry? = null
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = cancelVoice()
+    }
+
+    private val voice: VoiceSession = VoiceSession(
+        scheduleLimit = { ticket ->
+            voiceHandler.postAtTime({ voiceTimeout(ticket) }, voiceLimitToken, SystemClock.uptimeMillis() + VoiceSession.LIMIT_MS)
+        },
+        cancelLimit = { voiceHandler.removeCallbacksAndMessages(voiceLimitToken) },
+        now = SystemClock::uptimeMillis,
+        render = { state ->
+            if (state.phase == VoiceSession.Phase.Keyboard || state.phase == VoiceSession.Phase.Failed) {
+                voiceOwnsComposition = false
+            }
+            inputView?.renderVoice(state)
+        },
+    )
+
+    private fun voiceTimeout(ticket: Long) {
+        voice.limit(ticket)
+    }
+
+    internal fun canStartVoice(): Boolean {
+        val info = currentInputEditorInfo ?: return false
+        return isInputViewShown && inputView != null && canOfferVoice(info)
+    }
+
+    internal fun canOfferVoice(info: EditorInfo): Boolean {
+        if (dictionaryPreparation.value != DictionaryPreparation.Ready) return false
+        if ((getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) return false
+        return allowsVoice(info.inputType)
+    }
+
+    internal fun startVoice(hold: Boolean = false): Boolean {
+        if (voice.active || !canStartVoice()) return false
+        val connection = currentInputConnection ?: return false
+        if (!hasMicrophonePermission(this)) {
+            knownPermissionDenial?.let(::showPermissionDenial) ?: requestVoicePermission()
+            return true
+        }
+
+        val generation = boundEditor
+        val sameEditor = { boundEditor == generation && currentInputConnection === connection }
+        val target = VoiceEditor(
+            current = sameEditor,
+            compose = { connection.setComposingText(it, 1) },
+            finishComposition = { connection.finishComposingText() },
+            insert = { connection.commitText(it, 1) },
+            enter = ::handleReturnKey,
+            allowComposing = !hasEditorSelection,
+        )
+        val ticket = voice.begin(target, hold)
+        postRimeJob {
+            val ready = withContext(Dispatchers.Main) {
+                (voice.owns(ticket) && target.valid()).also { if (it) voiceOwnsComposition = true }
+            }
+            if (!ready) return@postRimeJob
+            val previous = try {
+                takeCompositionForVoice()
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) { voice.error(ticket, "无法结束当前拼音输入，请重说") }
+                return@postRimeJob
+            }
+            withContext(Dispatchers.Main) {
+                if (sameEditor() && isInputViewShown) {
+                    if (previous.isNotEmpty()) commitTextToEditor(previous)
+                    else if (composingText.isNotEmpty()) updateRimeComposingText("")
+                }
+                if (!voice.owns(ticket) || !target.valid()) return@withContext
+                voicePipelineUsed = true
+                voice.attach(ticket, voicePipeline.start(ticket, voice))
+            }
+        }
+        return true
+    }
+
+    internal fun releaseVoiceHold() = voice.releaseHold()
+
+    internal fun cancelVoice() {
+        voice.cancel()
+    }
+
+    internal fun finishVoice(send: Boolean = false) = voice.finish(send)
+
+    internal fun deleteVoiceCharacter() = voice.delete()
+
+    internal fun retryVoice(retry: VoiceSession.Retry) {
+        if (!canStartVoice()) return
+        if (hasMicrophonePermission(this)) {
+            cancelVoice()
+            startVoice()
+            return
+        }
+        when (retry) {
+            VoiceSession.Retry.Speak, VoiceSession.Retry.Permission -> requestVoicePermission()
+            VoiceSession.Retry.Settings -> startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
+    private fun requestVoicePermission() {
+        val info = currentInputEditorInfo ?: return
+        permissionEditor = info.packageName to info.fieldId
+        permissionFeedback = null
+        val request = ++permissionSequence
+        startActivity(Intent(this, VoicePermissionActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+            putExtra(VoicePermissionActivity.EXTRA_REQUEST, request)
+        })
+    }
+
+    private fun showPermissionDenial(retry: VoiceSession.Retry) {
+        val message = if (retry == VoiceSession.Retry.Settings) "请在系统设置中允许使用麦克风" else "麦克风权限未授权"
+        voice.fail(message, retry)
+    }
+
+    private fun restorePermissionFeedback() {
+        val retry = permissionFeedback ?: return
+        val info = currentInputEditorInfo ?: return
+        if (isInputViewShown && (info.packageName to info.fieldId) == permissionEditor && canStartVoice()) {
+            showPermissionDenial(retry)
+            permissionFeedback = null
+        }
+    }
+
+    internal fun showImePicker() {
+        cancelVoice()
+        inputMethodManager.showInputMethodPicker()
+    }
 
     internal fun retryDictionary() {
         if (dictionaryPreparation.value !is DictionaryPreparation.Failed) return
@@ -257,6 +414,12 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
                 handleRimeMessage(it)
             }
         }
+        // A deployment can start and finish while the keyboard is showing.
+        lifecycleScope.launch {
+            dictionaryPreparation.collect {
+                currentInputEditorInfo?.let { info -> inputView?.updateVoiceAvailability(info) }
+            }
+        }
         recreateInputViewPrefs.forEach {
             it.registerOnChangeListener(recreateInputViewListener)
         }
@@ -278,6 +441,14 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         }
         InputFeedbackManager.init(this)
         registerReceiver()
+        ContextCompat.registerReceiver(this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+        VoicePermissionActivity.onCompleted = { request, retry ->
+            if (request == permissionSequence) {
+                knownPermissionDenial = retry
+                permissionFeedback = retry
+                voiceHandler.post(::restorePermissionFeedback)
+            }
+        }
         super.onCreate()
         Timber.d("onCreate")
         decorView = window.window!!.decorView
@@ -286,6 +457,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     private fun handleRimeMessage(it: RimeMessage<*>) {
+        if (voiceOwnsComposition && (it is RimeMessage.CommitTextMessage ||
+                it is RimeMessage.InlinePreeditMessage || it is RimeMessage.KeyMessage)
+        ) return
         when (it) {
             is RimeMessage.CommitTextMessage -> {
                 if (!it.data.text.isNullOrEmpty()) {
@@ -376,6 +550,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     private fun replaceInputView(scope: ThemeScope): InputView {
+        cancelVoice()
         val newInputView = InputView(this, rime, scope)
         preparationView = null
         setInputView(newInputView)
@@ -406,6 +581,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onDestroy() {
+        cancelVoice()
+        if (voicePipelineUsed) voicePipeline.close()
+        VoicePermissionActivity.onCompleted = null
+        voiceHandler.removeCallbacksAndMessages(null)
+        unregisterReceiver(screenOffReceiver)
         InputFeedbackManager.destroy()
         inputView = null
         recreateInputViewPrefs.forEach {
@@ -417,6 +597,27 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         super.onDestroy()
         unregisterReceiver(rimeIntentReceiver)
         RimeDaemon.destroySession(javaClass.name)
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        voiceHandler.post(::restorePermissionFeedback)
+    }
+
+    override fun onWindowHidden() {
+        cancelVoice()
+        super.onWindowHidden()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (voicePipelineUsed) voicePipeline.trimIdle()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (voicePipelineUsed) voicePipeline.trimIdle()
     }
 
     private fun handleReturnKey() {
@@ -433,6 +634,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
      * https://github.com/fcitx5-android/fcitx5-android/blob/fe3a618c8fd18842305d2f8ec2880fcc67ec1679/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt#L523-#L547
      */
     override fun onConfigurationChanged(newConfig: Configuration) {
+        cancelVoice()
         postRimeJob { clearComposition() }
         val keyboardUiModeMask = ActivityInfo.CONFIG_KEYBOARD or
             ActivityInfo.CONFIG_KEYBOARD_HIDDEN or
@@ -519,6 +721,8 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             candidatesEnd,
         )
         cursorUpdateIndex += 1
+        hasEditorSelection = newSelStart >= 0 && newSelEnd >= 0 && newSelStart != newSelEnd
+        if (voice.active) return
         handleCursorUpdate(newSelStart, newSelEnd, candidatesStart, candidatesEnd, cursorUpdateIndex)
         inputView?.updateSelection(newSelStart, newSelEnd)
     }
@@ -611,6 +815,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         attribute: EditorInfo,
         restarting: Boolean,
     ) {
+        cancelVoice()
+        boundEditor++
+        hasEditorSelection = attribute.initialSelStart >= 0 && attribute.initialSelEnd >= 0 &&
+            attribute.initialSelStart != attribute.initialSelEnd
+        if ((attribute.packageName to attribute.fieldId) != permissionEditor) permissionFeedback = null
         ClipboardHelper.setInputType(attribute.inputType)
         if (!restarting) preparationAscii = false
         composingText = ""
@@ -655,6 +864,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             inputDeviceManager.evaluateOnStartInputView(attribute, this)
         if (useVirtualKeyboard) {
             inputView?.startInput(attribute, restarting)
+            voiceHandler.post(::restorePermissionFeedback)
         }
         if (useCandidatesView) {
             if (currentInputConnection?.monitorCursorAnchor() != true) {
@@ -668,12 +878,21 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         }
     }
 
+    override fun onUnbindInput() {
+        cancelVoice()
+        boundEditor++
+        super.onUnbindInput()
+    }
+
     override fun onFinishInput() {
+        cancelVoice()
+        boundEditor++
         super.onFinishInput()
         ClipboardHelper.setInputType(InputType.TYPE_NULL)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        cancelVoice()
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
         decorLocationUpdated = false
         inputView?.dismissCandidateActionMenu()
@@ -691,6 +910,10 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     fun commitText(text: String) {
+        if (!voiceOwnsComposition) commitTextToEditor(text)
+    }
+
+    private fun commitTextToEditor(text: String) {
         val ic = currentInputConnection ?: return
 
         // when composing text equals commit content, finish composing text as-is
@@ -841,6 +1064,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         keyCode: Int,
         event: KeyEvent,
     ): Boolean {
+        if (voice.active) return keyCode != KeyEvent.KEYCODE_BACK || super.onKeyDown(keyCode, event)
         if (inputDeviceManager.evaluateOnKeyDown(event, this)) {
             decorLocationUpdated = false
             forceShowSelf()
@@ -851,12 +1075,16 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     override fun onKeyUp(
         keyCode: Int,
         event: KeyEvent,
-    ): Boolean = forwardKeyEvent(event) || super.onKeyUp(keyCode, event)
+    ): Boolean {
+        if (voice.active) return keyCode != KeyEvent.KEYCODE_BACK || super.onKeyUp(keyCode, event)
+        return forwardKeyEvent(event) || super.onKeyUp(keyCode, event)
+    }
 
     // Added in API level 14, deprecated in 29
     // it's needed because editors still use it even on API 36
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onViewClicked(focusChanged: Boolean) {
+        if (focusChanged) cancelVoice()
         super.onViewClicked(focusChanged)
         inputDeviceManager.evaluateOnViewClicked(this)
     }
@@ -868,6 +1096,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     fun switchToPrevIme() {
+        cancelVoice()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 switchToPreviousInputMethod()
@@ -882,6 +1111,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     fun switchToNextIme() {
+        cancelVoice()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 switchToNextInputMethod(false)
@@ -1030,6 +1260,10 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     internal fun updateComposingText(text: String) {
+        if (!voiceOwnsComposition) updateRimeComposingText(text)
+    }
+
+    private fun updateRimeComposingText(text: String) {
         val ic = currentInputConnection ?: return
         ic.beginBatchEdit()
         if (composingText.isNotEmpty() || text.isNotEmpty()) {

@@ -29,3 +29,6 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Sherpa JNI resolves the Kotlin API by class and member name.
+-keep class com.k2fsa.sherpa.onnx.** { *; }

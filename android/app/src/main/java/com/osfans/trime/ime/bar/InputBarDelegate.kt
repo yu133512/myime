@@ -29,6 +29,7 @@ import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.ime.bar.ui.AlwaysUi
+import com.osfans.trime.ime.clipboard.ClipboardWindow
 import com.osfans.trime.ime.bar.ui.CandidateUi
 import com.osfans.trime.ime.bar.ui.TabUi
 import com.osfans.trime.ime.broadcast.InputBroadcastReceiver
@@ -141,6 +142,14 @@ class InputBarDelegate(override val di: DI) :
                 windowManager.attachWindow(SwitchOptionWindow(di))
             }
         }.apply {
+            voiceButton.setOnClickListener {
+                if (barStateMachine.currentState == QuickBarStateMachine.State.Always) service.startVoice()
+            }
+            clipboardButton.setOnClickListener {
+                if (barStateMachine.currentState == QuickBarStateMachine.State.Always) {
+                    windowManager.attachWindow(ClipboardWindow(di))
+                }
+            }
             hideKeyboardButton.apply {
                 setOnClickListener { service.requestHideSelf(0) }
                 onSwipe = swipeDownHideKeyboardCallback
@@ -286,8 +295,11 @@ class InputBarDelegate(override val di: DI) :
     }
 
     override fun onStartInput(info: EditorInfo) {
+        updateVoiceAvailability(info)
         evalAlwaysUiState()
     }
+
+    fun updateVoiceAvailability(info: EditorInfo) = alwaysUi.setVoiceAvailable(service.canOfferVoice(info))
 
     override fun onWindowAttached(window: BoardWindow) {
         if (window is BoardWindow.BarBoardWindow) {

@@ -16,7 +16,34 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val voiceDir = rootProject.file(".deps/voice")
+val voiceEngine = voiceDir.resolve("sherpa-onnx-static-link-onnxruntime-2.0.4.aar")
+val verifyOfflineVoice = tasks.register("verifyOfflineVoice") {
+    doLast {
+        val required = listOf(
+            voiceEngine,
+            voiceDir.resolve("assets/voice/model.int8.onnx"),
+            voiceDir.resolve("assets/voice/tokens.txt"),
+            voiceDir.resolve("test-assets/voice/0.wav"),
+            voiceDir.resolve("test-assets/voice/1.wav"),
+        )
+        val missing = required.filter { !it.isFile || it.length() == 0L }
+        check(missing.isEmpty()) {
+            "安卓离线语音依赖缺失：${missing.joinToString { it.name }}。请在仓库根目录运行 " +
+                "python -X utf8 scripts/prepare_android_voice.py（离线可加 --cache <目录>）。"
+        }
+    }
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn(verifyOfflineVoice)
+}
+
 android {
+    sourceSets {
+        getByName("main").assets.directories.add(voiceDir.resolve("assets").path)
+        getByName("androidTest").assets.directories.add(voiceDir.resolve("test-assets").path)
+    }
     namespace = "com.osfans.trime"
     compileSdk = 37
     buildToolsVersion = "37.0.0"
@@ -29,6 +56,7 @@ android {
         versionName = "3.3.13"
 
         multiDexEnabled = true
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "BUILDER", "\"${project.builder}\"")
         buildConfigField("long", "BUILD_TIMESTAMP", project.buildTimestamp)
         buildConfigField("String", "BUILD_COMMIT_HASH", "\"${project.buildCommitHash}\"")
@@ -129,6 +157,7 @@ ksp {
 
 dependencies {
     ksp(project(":codegen"))
+    implementation(files(voiceEngine).builtBy(verifyOfflineVoice))
     implementation(libs.kotlinx.coroutines)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.activity)
@@ -172,6 +201,7 @@ dependencies {
     testImplementation(libs.kotest.runner.junit5)
     testImplementation(libs.kotest.assertions.core)
     androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }
 
 configurations {

@@ -312,7 +312,13 @@ class Rime :
         handleRimeMessage(4, arrayOf(CommitProto(text)))
     }
 
-    private fun commitCompositionInner(): Boolean {
+    override suspend fun takeCompositionForVoice(): String = withRimeContext {
+        var text = ""
+        commitCompositionInner { text = it.text.orEmpty() }
+        text
+    }
+
+    private fun commitCompositionInner(consume: ((CommitProto) -> Unit)? = null): Boolean {
         if (getCurrentRimeSchema() == WanxiangLayout.NINE && !getRimeOption("ascii_mode")) {
             val context = getRimeContext()
             val raw = context.input
@@ -320,11 +326,11 @@ class Rime :
                 (context.composition.commitTextPreview.isNullOrEmpty() || context.composition.commitTextPreview == raw)
             ) {
                 clearRimeComposition()
-                emitResponse(CommitProto(T9Pinyin.display(raw).trimEnd('\'')))
+                emitResponse(CommitProto(T9Pinyin.display(raw).trimEnd('\'')), consume)
                 return true
             }
         }
-        return commitRimeComposition().also { if (it) emitResponse() }
+        return commitRimeComposition().also { if (it) emitResponse(consume = consume) }
     }
 
     override suspend fun clearComposition() = withRimeContext {
@@ -473,7 +479,7 @@ class Rime :
         else -> ""
     }
 
-    private fun emitResponse(commit: CommitProto? = null) {
+    private fun emitResponse(commit: CommitProto? = null, consume: ((CommitProto) -> Unit)? = null) {
         val response = getRimeResponse(pagingMode)
         val isT9 = response.status.schemaId == WanxiangLayout.NINE && !response.status.isAsciiMode
         t9Input = if (isT9) getRimeRawInput() else ""
@@ -490,7 +496,8 @@ class Rime :
         } else {
             composition
         }
-        handleRimeMessage(4, arrayOf(commit ?: response.commit))
+        val result = commit ?: response.commit
+        if (consume == null) handleRimeMessage(4, arrayOf(result)) else consume(result)
         handlePreedit(display)
         if (response.composition.length <= 0 && lastAsciiTipsText != asciiTipsText(response.status)) {
             showAsciiSwitchTips(response.status)

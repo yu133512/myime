@@ -6,7 +6,18 @@
 package com.osfans.trime.ime.bar.ui
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.view.Gravity
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ImageSpan
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.ViewAnimator
+import androidx.core.content.ContextCompat
+import com.osfans.trime.ime.voice.voiceButtonBackground
+import com.osfans.trime.ime.voice.voiceColor
+import splitties.dimensions.dp
 import androidx.annotation.DrawableRes
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.children
@@ -70,7 +81,30 @@ class AlwaysUi(
 
     val inlineSuggestionsUi = InlineSuggestionsUi(ctx)
 
-    val hideKeyboardButton = ToolButton(ctx, R.drawable.ic_baseline_arrow_drop_down_24, scope)
+    val hideKeyboardButton = ToolButton(ctx, R.drawable.ic_baseline_arrow_drop_down_24, scope).apply {
+        contentDescription = "收起键盘"
+    }
+    private val voiceToolbar = theme.toolBar.primaryButton == null && theme.toolBar.buttons.isEmpty()
+
+    val voiceButton = TextView(ctx).apply {
+        gravity = Gravity.CENTER
+        text = "点击说话"
+        textSize = 14f
+        maxLines = 1
+        contentDescription = "点击说话"
+    }
+
+    val clipboardButton = ToolButton(ctx, R.drawable.ic_clipboard_24, scope).apply {
+        contentDescription = "剪贴板"
+    }
+
+    private val defaultToolbar = LinearLayout(ctx).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(voiceButton, LinearLayout.LayoutParams(0, ctx.dp(32), 1f))
+        val size = buttonsUi.getButtonSize(null)
+        addView(clipboardButton, LinearLayout.LayoutParams(size.first, size.second))
+    }
+
     private val rightMostButton =
         ViewAnimator(ctx).apply {
             add(hideKeyboardButton, lParams(matchParent, matchParent))
@@ -80,11 +114,11 @@ class AlwaysUi(
     private val leftMostButton = toolButton(
         theme.toolBar.primaryButton,
         R.drawable.ic_baseline_more_horiz_24,
-    )
+    ).apply { if (voiceToolbar) contentDescription = "功能" }
 
     private val animator =
         ViewAnimator(ctx).apply {
-            add(buttonsUi.root, lParams(matchParent, matchParent))
+            add(if (voiceToolbar) defaultToolbar else buttonsUi.root, lParams(matchParent, matchParent))
             add(clipboardUi.root, lParams(matchParent, matchParent))
             add(inlineSuggestionsUi.root, lParams(matchParent, matchParent))
         }
@@ -112,12 +146,32 @@ class AlwaysUi(
             lParams(matchConstraints, matchParent) {
                 after(leftMostButton)
                 before(rightMostButton)
-                endOfParent()
                 centerVertically()
             },
         )
     }.apply {
         updateRightMostButton(State.Toolbar)
+        if (voiceToolbar) refreshVoiceColors()
+    }
+
+    fun setVoiceAvailable(enabled: Boolean) {
+        voiceButton.isEnabled = enabled
+        voiceButton.alpha = if (enabled) 1f else .45f
+    }
+
+    private fun refreshVoiceColors() {
+        val foreground = scope.voiceColor("text", "key_text_color")
+        val icon = ContextCompat.getDrawable(ctx, R.drawable.ic_voice_mic_24)?.mutate()?.apply {
+            setTintList(ColorStateList.valueOf(foreground))
+            val size = ctx.dp(18)
+            setBounds(0, 0, size, size)
+        }
+        voiceButton.text = if (icon == null) "点击说话" else SpannableString("  点击说话").apply {
+            setSpan(ImageSpan(icon, ImageSpan.ALIGN_BOTTOM), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        voiceButton.setTextColor(foreground)
+        voiceButton.background = voiceButtonBackground(scope.voiceColor("function", "off_key_back_color"), ctx.dp(18).toFloat())
+        clipboardButton.refreshColors()
     }
 
     fun updateButtonsStyle(option: String, enabled: Boolean) {
@@ -146,6 +200,7 @@ class AlwaysUi(
         hideKeyboardButton.refreshColors()
         buttonsUi.refreshColors()
         clipboardUi.refreshColors()
+        if (voiceToolbar) refreshVoiceColors()
     }
 
     private fun updateRightMostButton(state: State) {

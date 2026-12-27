@@ -4,6 +4,8 @@
 from collections import deque
 from hashlib import sha256
 from io import BytesIO
+import struct
+import tarfile
 from pathlib import Path
 import plistlib
 import re
@@ -548,11 +550,13 @@ def main():
         require(all("submodules" not in job["steps"][0]["with"] for job in ios.values()),
                 "iOS job should not check out submodules")
         android = check_workflow(
-            "android", ["android/**", "shared/**", "scripts/prepare_android_wanxiang.py", ".gitmodules"],
+            "android", ["android/**", "shared/**", "scripts/prepare_android_wanxiang.py",
+                        "scripts/prepare_android_voice.py", ".gitmodules"],
             {"build": "ubuntu-24.04"},
         )["build"]
         require(android["steps"][0]["with"]["submodules"] == "recursive", "Android needs recursive submodules")
         check_dictionary_sync(android["steps"])
+        check_android_voice(android["steps"])
     except (ValueError, OSError, KeyError, IndexError) as error:
         print(f"STEP-1 static check failed: {error}", file=sys.stderr)
         return 1
@@ -663,6 +667,144 @@ def check_wanxiang_install():
                 and (assets / "t9.schema.yaml").read_bytes() == b"processors:\n  - other\n",
                 "Replacement failure must preserve the old file and clean up staging")
     print("Wanxiang archive and assets use destination-local atomic replacement")
+
+
+def check_android_voice(steps):
+    app = ROOT / "android/app"
+    prefix = "{http://schemas.android.com/apk/res/android}"
+    manifest = ElementTree.parse(app / "src/main/AndroidManifest.xml").getroot()
+    permissions = [entry.get(prefix + "name") for entry in manifest.findall("uses-permission")]
+    require(sorted(permissions) == sorted([
+        "android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.VIBRATE",
+        "android.permission.POST_NOTIFICATIONS", "android.permission.RECORD_AUDIO",
+    ]), "Android manifest must add exactly RECORD_AUDIO")
+    microphone = [entry for entry in manifest.findall("uses-feature")
+                  if entry.get(prefix + "name") == "android.hardware.microphone"]
+    require(len(microphone) == 1 and microphone[0].get(prefix + "required") == "false",
+            "Microphone must be optional")
+    require("-keep class com.k2fsa.sherpa.onnx.** { *; }" in
+            (app / "proguard-rules.pro").read_text(encoding="utf-8"), "Sherpa JNI keep rule missing")
+    for path in (IOS / "LICENSES/Voice").glob("*.txt"):
+        require(path.read_bytes() == (app / "src/main/assets/LICENSES/Voice" / path.name).read_bytes(),
+                f"Voice license differs from iOS: {path.name}")
+
+    names = [step.get("name") for step in steps]
+    cache = names.index("Cache offline voice archives")
+    prepare = names.index("Prepare offline voice")
+    require(cache < prepare < names.index("Run Android unit tests") < names.index("Build debug APKs"),
+            "Android must cache and prepare voice dependencies before compile")
+    require("hashFiles('scripts/prepare_android_voice.py')" in steps[cache]["with"]["key"],
+            "Android voice cache key must include the preparation script")
+
+    module = runpy.run_path(str(ROOT / "scripts/prepare_android_voice.py"))
+    ios_script = (ROOT / "scripts/ios/fetch_voice_model.sh").read_text(encoding="utf-8")
+    model_name = module["MODEL"]
+    require(f"name={model_name}" in ios_script and
+            f'sha={module["PINS"][model_name + ".tar.bz2"][2]}' in ios_script,
+            "Android voice must use the same model and SHA-256 as iOS")
+    check_voice_install(module)
+    engine = ROOT / "android/.deps/voice" / module["ENGINE"]
+    if engine.is_file():
+        check_voice_aar(engine, prefix)
+    print("Android offline voice permissions, cache, licenses and atomic installs validated")
+
+
+def check_voice_aar(engine, prefix):
+    with ZipFile(engine) as archive:
+        manifest = ElementTree.fromstring(archive.read("AndroidManifest.xml"))
+        require(manifest.find("uses-sdk").get(prefix + "minSdkVersion") == "21", "Voice AAR minSdk")
+        require(not manifest.findall("uses-permission"), "Voice AAR must not add permissions")
+        by_abi = {abi: {f"jni/{abi}/libsherpa-onnx-jni.so"}
+                  for abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")}
+        by_abi["x86"].add("jni/x86/libonnxruntime.so")
+        libraries = {name for name in archive.namelist() if name.startswith("jni/") and name.endswith(".so")}
+        require(libraries == set.union(*by_abi.values()), "Unexpected voice libraries or shared C++ runtime")
+        for name in sorted(libraries):
+            data = archive.read(name)
+            require(b"libc++_shared.so\x00" not in data, f"Voice library depends on shared C++: {name}")
+            require(data[:4] == b"\x7fELF" and data[5] == 1, f"Unexpected ELF encoding: {name}")
+            is64 = data[4] == 2
+            offset = struct.unpack_from("<Q" if is64 else "<I", data, 32 if is64 else 28)[0]
+            size, count = struct.unpack_from("<HH", data, 54 if is64 else 42)
+            loads = 0
+            for position in range(offset, offset + size * count, size):
+                if struct.unpack_from("<I", data, position)[0] == 1:
+                    loads += 1
+                    filepos, address = struct.unpack_from("<QQ" if is64 else "<II", data,
+                                                          position + (8 if is64 else 4))
+                    align = struct.unpack_from("<Q" if is64 else "<I", data,
+                                               position + (48 if is64 else 28))[0]
+                    require(align >= 16384 and (filepos - address) % 16384 == 0,
+                            f"ELF LOAD segment is not aligned to 16 KB: {name}")
+            require(loads > 0, f"Missing ELF LOAD segments: {name}")
+    print("Voice AAR ABI contents, minSdk 21 and 16 KB ELF alignment validated")
+
+
+def check_voice_install(module):
+    prepare = module["prepare"]
+    engine_name = module["ENGINE"]
+    model_name = module["MODEL"]
+    archive_name = model_name + ".tar.bz2"
+    model = BytesIO()
+    payloads = {name: name.encode("utf-8") for name in module["MEMBERS"]}
+    with tarfile.open(fileobj=model, mode="w:bz2") as archive:
+        for name, content in payloads.items():
+            entry = tarfile.TarInfo(f"{model_name}/{name}")
+            entry.size = len(content)
+            archive.addfile(entry, BytesIO(content))
+
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        cache = root / "cache"
+        cache.mkdir()
+        destination = root / "voice"
+        archives = {engine_name: b"test engine", archive_name: model.getvalue()}
+        pins = {name: ("test", len(payload), sha256(payload).hexdigest())
+                for name, payload in archives.items()}
+        for name, payload in archives.items():
+            (cache / name).write_bytes(payload)
+        patch_pins = patch.dict(prepare.__globals__, PINS=pins)
+        with patch_pins, patch.object(module["urllib"].request, "urlopen", side_effect=AssertionError("network used")):
+            prepare(cache, destination)
+            expected = {destination / output: payloads[name] for name, output in module["MEMBERS"].items()}
+            expected[destination / engine_name] = archives[engine_name]
+            require(all(target.read_bytes() == payload for target, payload in expected.items()),
+                    "Android voice installation did not produce the expected files")
+            with patch.object(module["os"], "replace", side_effect=AssertionError("replaced unchanged file")):
+                prepare(cache, destination)
+            cached_model = cache / archive_name
+            cached_model.write_bytes(b"invalid archive")
+            try:
+                prepare(cache, destination)
+            except ValueError as error:
+                require("SHA-256 mismatch" in str(error), "Expected model verification failure")
+            else:
+                raise ValueError("Invalid voice archive was accepted")
+            require(all(target.read_bytes() == payload for target, payload in expected.items()),
+                    "Checksum failure changed the existing installation")
+            cached_model.write_bytes(archives[archive_name])
+            old_model = destination / module["MEMBERS"]["model.int8.onnx"]
+            old_model.write_bytes(b"old model")
+            old_engine = destination / engine_name
+            old_engine.write_bytes(b"old engine")
+            replace = module["os"].replace
+
+            def fail_second_install(source, target):
+                if target == old_model:
+                    raise PermissionError("replace failed")
+                require(source.parent == target.parent, "Voice file staging must be destination-local")
+                replace(source, target)
+
+            with patch.object(module["os"], "replace", side_effect=fail_second_install):
+                try:
+                    prepare(cache, destination)
+                except PermissionError:
+                    pass
+                else:
+                    raise ValueError("Voice replacement failure was ignored")
+            require(old_model.read_bytes() == b"old model" and old_engine.read_bytes() == b"old engine"
+                    and not list(destination.rglob(".voice-*.tmp")),
+                    "Voice replacement failure damaged the old model or left a partial file")
 
 
 if __name__ == "__main__":
