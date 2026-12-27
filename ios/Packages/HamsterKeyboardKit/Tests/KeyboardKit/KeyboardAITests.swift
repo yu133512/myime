@@ -89,9 +89,10 @@ final class KeyboardAITests: XCTestCase {
   @MainActor
   func testChangingActionCancelsAndDiscardsLateResult() async throws {
     try await assertLateResultDiscarded { panel in
-      let actions = try XCTUnwrap(self.descendants(of: panel).compactMap { $0 as? UISegmentedControl }.first)
-      actions.selectedSegmentIndex = try XCTUnwrap(AIAction.allCases.firstIndex(of: .translate))
-      actions.sendActions(for: .valueChanged)
+      let translate = try XCTUnwrap(self.descendants(of: panel).compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == "ai-action-translate" })
+      translate.sendActions(for: .touchUpInside)
+      XCTAssertTrue(translate.isSelected)
       XCTAssertTrue(self.labels(in: panel).contains("新预览"))
     }
   }
@@ -101,7 +102,7 @@ final class KeyboardAITests: XCTestCase {
     var returned = false
     try await assertLateResultDiscarded(onReturn: { returned = true }) { panel in
       let back = try XCTUnwrap(self.descendants(of: panel).compactMap { $0 as? UIButton }
-        .first { $0.configuration?.title == "返回" })
+        .first { $0.accessibilityIdentifier == "ai-return" })
       back.sendActions(for: .touchUpInside)
     }
     XCTAssertTrue(returned)

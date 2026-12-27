@@ -514,6 +514,35 @@ def main():
         require(set(ios["test"]["strategy"]["matrix"]["package"]) ==
                 {"HamsterKit", "HamsterKeyboardKit", "HamsteriOS", "HamsterUIKit", "HamsterFileServer", "RimeKit"},
                 "Original package tests must run independently")
+        test_steps = ios["test"]["steps"]
+        keyboard_gate = "${{ matrix.package == 'HamsterKeyboardKit' }}"
+        named_tests = {step.get("name"): step for step in test_steps}
+        require({"Run Swift package tests", "Run HamsterKeyboardKit tests with a result bundle",
+                 "Export keyboard screen attachments", "Upload MyIME keyboard screens"} <= named_tests.keys(),
+                "Keyboard screen test, export and upload steps are missing")
+        standard = named_tests["Run Swift package tests"]
+        keyboard = named_tests["Run HamsterKeyboardKit tests with a result bundle"]
+        export = named_tests["Export keyboard screen attachments"]
+        upload = named_tests["Upload MyIME keyboard screens"]
+        require(standard.get("if") == "${{ matrix.package != 'HamsterKeyboardKit' }}"
+                and 'test_package.py "ios/Packages/$SWIFT_PACKAGE"' in standard["run"],
+                "Other packages must keep using the existing test runner")
+        # Screens of a failing layout are the most useful ones, so export them as well.
+        screens_gate = "${{ !cancelled() && matrix.package == 'HamsterKeyboardKit' }}"
+        require(keyboard.get("if") == keyboard_gate
+                and all(step.get("if") == screens_gate for step in (export, upload))
+                and test_steps.index(keyboard) < test_steps.index(export) < test_steps.index(upload),
+                "Only HamsterKeyboardKit should test, export and upload the keyboard screens in sequence")
+        result_path = '"$RUNNER_TEMP/HamsterKeyboardKit.xcresult"'
+        require("xcodebuild test" in keyboard["run"] and "-resultBundlePath " + result_path in keyboard["run"]
+                and "xcresulttool export attachments --path " + result_path in export["run"]
+                and "manifest.json" in export["run"] and "found != expected" in export["run"],
+                "Keyboard screens must come from the test result bundle and all variants must be present")
+        require(upload["uses"] == "actions/upload-artifact@v7" and upload["with"] == {
+            "name": "myime-ios-screens",
+            "path": "${{ runner.temp }}/myime-ios-screens/*.png",
+            "if-no-files-found": "error",
+        }, "Keyboard screen artifact must upload the exported PNGs")
         require(any("test_package.py ios/Packages/VoiceKit" in step.get("run", "")
                     for step in ios["voice-test"]["steps"]), "VoiceKit simulator tests are missing")
         require(all("submodules" not in job["steps"][0]["with"] for job in ios.values()),
@@ -596,7 +625,8 @@ def check_wanxiang_install():
         archive.writestr("t9.schema.yaml", "processors:\n  - t9_processor\n  - other\n")
     payload = archive_bytes.getvalue()
     with TemporaryDirectory() as temporary:
-        android = Path(temporary)
+        # macOS reaches its temporary directory through a symlink.
+        android = Path(temporary).resolve()
         deps = android / ".deps"
         assets = android / "app/src/main/assets/shared"
         assets.mkdir(parents=True)

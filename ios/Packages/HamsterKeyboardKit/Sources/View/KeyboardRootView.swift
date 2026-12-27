@@ -150,10 +150,16 @@ class KeyboardRootView: NibLessView {
     return view
   }
 
+  var surfaceStyle: KeyboardSurfaceStyle {
+    KeyboardSurfaceStyle(theme: (appearance as? StandardKeyboardAppearance)?.hamsterColor())
+  }
+
   /// 工具栏
   private lazy var toolbarView: UIView = {
     let view = KeyboardToolbarView(appearance: appearance, actionHandler: actionHandler, keyboardContext: keyboardContext, rimeContext: rimeContext)
     view.onVoice = { [weak self] in self?.beginVoice() }
+    view.onAI = { [weak self] in self?.handleFunctionPanelAction(.ai(.polish)) }
+    view.onClipboard = { [weak self] in self?.handleFunctionPanelAction(.clipboard) }
     view.onToggleFunctions = { [weak self] in self?.toggleFunctionPanel() }
     view.translatesAutoresizingMaskIntoConstraints = false
     return view
@@ -230,9 +236,9 @@ class KeyboardRootView: NibLessView {
 
   override func setupAppearance() {
     backgroundColor = appearance.backgroundStyle.backgroundColor
-    functionPanel?.setStyle(appearance.candidateBarStyle)
-    clipboardPanel?.setStyle(appearance.candidateBarStyle)
-    aiPanel?.setStyle(appearance.candidateBarStyle)
+    functionPanel?.setStyle(surfaceStyle)
+    clipboardPanel?.setStyle(surfaceStyle)
+    aiPanel?.setStyle(surfaceStyle)
     contentMode = .redraw
   }
 
@@ -266,7 +272,7 @@ class KeyboardRootView: NibLessView {
       onReturn: { [weak self] in self?.closeFunctionPanel() }
     )
     functionPanel = panel
-    panel.setStyle(appearance.candidateBarStyle)
+    panel.setStyle(surfaceStyle)
     showKeysOverlay(panel)
   }
 
@@ -279,6 +285,7 @@ class KeyboardRootView: NibLessView {
       panel.leadingAnchor.constraint(equalTo: leadingAnchor),
       panel.trailingAnchor.constraint(equalTo: trailingAnchor),
     ])
+    KeyboardSurfaceStyle.reveal(panel)
   }
 
   private func closeFunctionPanel() {
@@ -291,6 +298,7 @@ class KeyboardRootView: NibLessView {
     aiPanel?.removeFromSuperview()
     aiPanel = nil
     primaryKeyboardView.isHidden = false
+    KeyboardSurfaceStyle.reveal(primaryKeyboardView)
   }
 
   func closeClipboardPanel() {
@@ -320,13 +328,13 @@ class KeyboardRootView: NibLessView {
       closeFunctionPanel()
       guard let panel = makeClipboardPanel?({ [weak self] in self?.closeClipboardPanel() }) else { return }
       clipboardPanel = panel
-      panel.setStyle(appearance.candidateBarStyle)
+      panel.setStyle(surfaceStyle)
       showKeysOverlay(panel)
     case .ai(let action):
       closeFunctionPanel()
       guard let panel = makeAIPanel?(action, { [weak self] in self?.closeAIPanel() }) else { return }
       aiPanel = panel
-      panel.setStyle(appearance.candidateBarStyle)
+      panel.setStyle(surfaceStyle)
       showKeysOverlay(panel)
     case .voice:
       beginVoice()

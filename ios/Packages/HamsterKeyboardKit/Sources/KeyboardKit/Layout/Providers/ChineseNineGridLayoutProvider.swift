@@ -16,7 +16,10 @@ public class ChineseNineGridLayoutProvider: KeyboardLayoutProvider {
     [.keyboardType(.classifySymbolic), .keyboardType(.numericNineGrid), .space, .keyboardType(.alphabetic(.lowercased))],
   ]
 
-  static let insets = UIEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
+  static let insets: UIEdgeInsets = {
+    let halfGap = KeyboardSurfaceStyle.spacing / 2
+    return .init(top: halfGap, left: halfGap, bottom: halfGap, right: halfGap)
+  }()
 
   public var insets: UIEdgeInsets {
     Self.insets

@@ -6,7 +6,14 @@ import UIKit
 import UniformTypeIdentifiers
 import VoiceKit
 
-final class VoiceViewController: UIViewController, VoicePageRouting {
+final class VoiceViewController: UITableViewController, VoicePageRouting {
+  init() {
+    super.init(style: .insetGrouped)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
   private enum Phase { case idle, starting, recording, finishing, result, denied, failed }
 
   private let store = VoiceTransferStore()
@@ -36,41 +43,20 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
   override func viewDidLoad() {
     super.viewDidLoad()
     title = "语音输入"
-    view.backgroundColor = .systemBackground
+    tableView.rowHeight = UITableView.automaticDimension
     status.numberOfLines = 0
-    status.font = .preferredFont(forTextStyle: .subheadline)
     status.adjustsFontForContentSizeCategory = true
-    status.textColor = .secondaryLabel
-
     transcript.font = .preferredFont(forTextStyle: .body)
     transcript.adjustsFontForContentSizeCategory = true
-    transcript.backgroundColor = .secondarySystemBackground
-    transcript.layer.cornerRadius = 12
-    transcript.textContainerInset = .init(top: 12, left: 12, bottom: 12, right: 12)
+    transcript.backgroundColor = .clear
     transcript.isEditable = false
     transcript.isSelectable = false
     transcript.accessibilityLabel = "识别结果"
-
-    let controls = UIStackView(arrangedSubviews: [cancelButton, restartButton, finishButton, copyButton])
-    controls.distribution = .fillEqually
-    controls.spacing = 6
+    transcript.heightAnchor.constraint(greaterThanOrEqualToConstant: 112).isActive = true
     diagnostics.numberOfLines = 0
     diagnostics.font = .preferredFont(forTextStyle: .footnote)
+    diagnostics.adjustsFontForContentSizeCategory = true
     diagnostics.textColor = .secondaryLabel
-    let settings = UIStackView(arrangedSubviews: [standbyButton, diagnosticsButton])
-    settings.distribution = .fillEqually
-    settings.spacing = 6
-    let stack = UIStackView(arrangedSubviews: [status, transcript, controls, settingsButton, diagnostics, settings])
-    stack.axis = .vertical
-    stack.spacing = 12
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(stack)
-    NSLayoutConstraint.activate([
-      stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-      stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-      stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
-      stack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
-    ])
 
     observe(UIScene.didActivateNotification) { [weak self] _ in
       self?.updateDiagnostics()
@@ -80,6 +66,40 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
       self?.stopIfActive("录音已停止，点“重说”可重新录音。")
     }
     update(.idle, message: "点“开始录音”进行本机语音识别。")
+  }
+
+  private var sections: [[UIView]] {
+    [
+      [status, transcript],
+      [cancelButton, restartButton, finishButton, copyButton, settingsButton].filter { !$0.isHidden },
+      [standbyButton, diagnostics, diagnosticsButton],
+    ]
+  }
+
+  override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+
+  override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+    sections[section].count
+  }
+
+  override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+    section == 2 ? "语音只在本机识别。后台直接启动不可用时，可使用待命。" : nil
+  }
+
+  override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+    let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+    cell.selectionStyle = .none
+    let row = sections[indexPath.section][indexPath.row]
+    row.translatesAutoresizingMaskIntoConstraints = false
+    cell.contentView.addSubview(row)
+    let margins = cell.contentView.layoutMarginsGuide
+    NSLayoutConstraint.activate([
+      row.topAnchor.constraint(equalTo: margins.topAnchor),
+      row.bottomAnchor.constraint(equalTo: margins.bottomAnchor),
+      row.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+      row.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+    ])
+    return cell
   }
 
   override func viewDidAppear(_ animated: Bool) {
@@ -135,7 +155,7 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
       self.tryStandby = false
       if standby, self.service.enterStandby() {
         self.clearRequest()
-        self.update(.idle, message: "语音已待命。请切回原来的 App，再点键盘上的“点击说话”。")
+        self.update(.idle, message: "语音已待命。请切回原来的 App，再点一次“点击说话”。")
         return
       }
       do {
@@ -240,6 +260,9 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
     self.phase = phase
     updateDiagnostics()
     status.text = message
+    let waiting = service.onStandby && message.contains("请切回原来的 App，再点一次")
+    status.font = .preferredFont(forTextStyle: waiting ? .headline : .subheadline)
+    status.textColor = waiting ? .label : .secondaryLabel
     finishButton.isHidden = phase != .recording
     cancelButton.isHidden = phase != .starting && phase != .recording && phase != .finishing
       && !(request != nil && (phase == .failed || phase == .denied))
@@ -248,6 +271,7 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
     settingsButton.isHidden = phase != .denied
     copyButton.isHidden = phase != .result
     copyButton.configuration?.title = "复制"
+    tableView.reloadData()
   }
 
   @objc private func standbySettings() {
@@ -284,9 +308,14 @@ final class VoiceViewController: UIViewController, VoicePageRouting {
   }
 
   private func button(_ title: String, action: Selector) -> UIButton {
-    var configuration = UIButton.Configuration.tinted()
+    var configuration = UIButton.Configuration.plain()
     configuration.title = title
+    configuration.titleAlignment = .leading
+    configuration.contentInsets = .zero
     let button = UIButton(configuration: configuration, primaryAction: nil)
+    button.contentHorizontalAlignment = .leading
+    button.titleLabel?.adjustsFontForContentSizeCategory = true
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
     button.addTarget(self, action: action, for: .touchUpInside)
     return button
   }

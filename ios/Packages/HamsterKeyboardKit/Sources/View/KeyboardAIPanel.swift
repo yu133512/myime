@@ -22,8 +22,20 @@ final class KeyboardAIPanel: UIView {
   private var replaceButton: UIButton?
   private var replacementNote: UILabel?
 
-  private let backButton = UIButton(type: .system)
-  private let actions = UISegmentedControl(items: AIAction.allCases.map(\.title))
+  private var palette = KeyboardSurfaceStyle()
+  private let backButton = KeyboardSurfaceButton("AI", symbol: "arrow.left", label: "返回键盘，AI",
+                                                 textStyle: .headline)
+  private lazy var actionButtons = AIAction.allCases.map { choice in
+    let button = KeyboardSurfaceButton(choice.title, shape: .card)
+    button.accessibilityIdentifier = "ai-action-" + choice.rawValue
+    button.addAction(UIAction { [weak self] _ in self?.changeAction(to: choice) }, for: .touchUpInside)
+    return button
+  }
+  private lazy var actions: UIStackView = {
+    let row = KeyboardSurfaceStyle.stack(actionButtons)
+    row.distribution = .fillEqually
+    return row
+  }()
   private let scroll = UIScrollView()
   private let content = UIStackView()
 
@@ -52,41 +64,25 @@ final class KeyboardAIPanel: UIView {
     super.init(frame: .zero)
 
     translatesAutoresizingMaskIntoConstraints = false
-    var back = UIButton.Configuration.plain()
-    back.image = UIImage(systemName: "chevron.left")
-    back.imagePadding = 4
-    back.title = "返回"
-    backButton.configuration = back
+    backButton.accessibilityIdentifier = "ai-return"
     backButton.addAction(UIAction { [weak self] _ in self?.returnFromPanel() }, for: .touchUpInside)
-    actions.selectedSegmentIndex = AIAction.allCases.firstIndex(of: action) ?? 0
-    actions.addAction(UIAction { [weak self] _ in self?.changeAction() }, for: .valueChanged)
-    let header = UIStackView(arrangedSubviews: [backButton, actions])
-    header.spacing = 6
-    backButton.setContentHuggingPriority(.required, for: .horizontal)
-    backButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-
+    let header = KeyboardSurfaceStyle.stack([backButton, UIView()])
+    header.translatesAutoresizingMaskIntoConstraints = false
+    scroll.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(header)
+    addSubview(scroll)
     content.axis = .vertical
-    content.spacing = 6
-    scroll.alwaysBounceVertical = false
-    scroll.addSubview(content)
-    for subview in [header, scroll] {
-      subview.translatesAutoresizingMaskIntoConstraints = false
-      addSubview(subview)
-    }
-    content.translatesAutoresizingMaskIntoConstraints = false
+    content.spacing = KeyboardSurfaceStyle.spacing
+    KeyboardSurfaceStyle.scroll(scroll, content: content)
+    let inset = KeyboardSurfaceStyle.padding
     NSLayoutConstraint.activate([
-      header.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-      header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-      header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-      scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
+      header.topAnchor.constraint(equalTo: topAnchor, constant: inset),
+      header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+      header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
+      scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
       scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
       scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-      content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 3),
-      content.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 6),
-      content.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -6),
-      content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -4),
-      content.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -12),
     ])
     refreshSource()
   }
@@ -94,8 +90,23 @@ final class KeyboardAIPanel: UIView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-  func setStyle(_ style: CandidateBarStyle) {
-    tintColor = style.toolbarButtonFrontColor
+  func setStyle(_ style: KeyboardSurfaceStyle) {
+    palette = style
+    backgroundColor = style.background
+    tintColor = style.icon
+    backButton.palette = style
+    actionButtons.forEach { $0.palette = style }
+    for view in content.arrangedSubviews { applyPalette(to: view) }
+  }
+
+  private func applyPalette(to view: UIView) {
+    if let button = view as? KeyboardSurfaceButton {
+      button.palette = palette
+    } else if let label = view as? UILabel {
+      label.textColor = palette.text
+    } else {
+      view.subviews.forEach { applyPalette(to: $0) }
+    }
   }
 
   override func didMoveToWindow() {
@@ -135,11 +146,10 @@ final class KeyboardAIPanel: UIView {
     scroll.setContentOffset(.zero, animated: false)
   }
 
-  private func changeAction() {
-    let index = actions.selectedSegmentIndex
-    guard AIAction.allCases.indices.contains(index) else { return }
+  private func changeAction(to choice: AIAction) {
+    guard action != choice else { return }
     cancel()
-    action = AIAction.allCases[index]
+    action = choice
     results = []
     message = nil
     refreshSource()
@@ -239,8 +249,13 @@ final class KeyboardAIPanel: UIView {
 
   private func render(revealResult: Bool = false) {
     clearContent()
+    content.addArrangedSubview(actions)
     let accessError = access().message
-    actions.isEnabled = accessError == nil
+    for (choice, button) in zip(AIAction.allCases, actionButtons) {
+      button.isEnabled = accessError == nil
+      button.isSelected = choice == action
+      button.accessibilityTraits = choice == action ? [.button, .selected] : .button
+    }
     if let accessError {
       content.addArrangedSubview(label(accessError))
       return
@@ -291,7 +306,7 @@ final class KeyboardAIPanel: UIView {
 
     let feedback = UIStackView()
     feedback.axis = .vertical
-    feedback.spacing = 5
+    feedback.spacing = KeyboardSurfaceStyle.spacing
     content.addArrangedSubview(feedback)
 
     if task != nil {
@@ -326,7 +341,7 @@ final class KeyboardAIPanel: UIView {
         button("复制") { $0.copyResult(result) }, button("重新生成") { $0.startRequest() },
       ])
       row.distribution = .fillEqually
-      row.spacing = 3
+      row.spacing = KeyboardSurfaceStyle.spacing
       feedback.addArrangedSubview(row)
       let note = label("原文或选区已变化，无法安全替换。可以插入或复制。")
       feedback.addArrangedSubview(note)
@@ -344,28 +359,16 @@ final class KeyboardAIPanel: UIView {
   }
 
   private func label(_ text: String, style: UIFont.TextStyle = .footnote) -> UILabel {
-    let view = UILabel()
-    view.text = text
-    view.font = .preferredFont(forTextStyle: style)
-    view.adjustsFontForContentSizeCategory = true
-    view.textColor = .label
-    view.numberOfLines = 0
+    let view = KeyboardSurfaceStyle.label(text, style: style)
+    view.textColor = palette.text
     return view
   }
 
   private func button(_ title: String, multiline: Bool = false,
                       _ action: @escaping (KeyboardAIPanel) -> Void) -> UIButton {
-    let button = UIButton(type: .system)
-    var configuration = UIButton.Configuration.tinted()
-    configuration.title = title
-    configuration.titleAlignment = multiline ? .leading : .center
-    configuration.contentInsets = .init(top: 6, leading: 4, bottom: 6, trailing: 4)
-    button.configuration = configuration
-    if multiline {
-      button.contentHorizontalAlignment = .leading
-      button.titleLabel?.numberOfLines = 0
-      button.titleLabel?.lineBreakMode = .byWordWrapping
-    }
+    let button = KeyboardSurfaceButton(title, shape: .card)
+    button.palette = palette
+    if multiline { button.contentHorizontalAlignment = .leading }
     button.addAction(UIAction { [weak self] _ in
       if let self { action(self) }
     }, for: .touchUpInside)

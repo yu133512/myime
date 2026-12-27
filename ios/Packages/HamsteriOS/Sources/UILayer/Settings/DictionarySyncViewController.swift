@@ -24,8 +24,10 @@ final class DictionarySyncViewController: UITableViewController, UIDocumentPicke
 
   override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
     let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
-    cell.textLabel?.text = indexPath.row == 0 ? "导出词库" : "导入词库"
-    cell.textLabel?.textColor = busy ? .secondaryLabel : view.tintColor
+    var content = cell.defaultContentConfiguration()
+    content.text = indexPath.row == 0 ? "导出词库" : "导入词库"
+    content.textProperties.color = busy ? .secondaryLabel : view.tintColor
+    cell.contentConfiguration = content
     return cell
   }
 

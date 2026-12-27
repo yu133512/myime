@@ -68,12 +68,11 @@ struct AISettingsPage: View {
         if let message { Text(message).foregroundStyle(.secondary) }
       } footer: {
         Text("测试使用已保存的配置，只发送固定短句「\(AIClient.connectionTestText)」。请先保存修改。")
-      }
-
-      Section {
         Text("只有点击 AI 按钮时，才会把所显示的那段文字发给你填写的接口。费用和数据政策由该服务商决定。")
       }
+
     }
+    .listStyle(.insetGrouped)
     .onAppear { refresh(fillFields: true) }
     .onDisappear {
       cancelTest()

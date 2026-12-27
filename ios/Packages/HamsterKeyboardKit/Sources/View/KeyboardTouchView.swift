@@ -112,7 +112,7 @@ public class KeyboardTouchView: NibLessView {
   override public func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
     for touch in touches {
       guard let view = self.touchOnButton[touch] else { continue }
-      self.handleButtonEvent(view, buttonEvent: .release, touch: touch, event: event)
+      self.handleButtonEvent(view, buttonEvent: .cancel, touch: touch, event: event)
       self.touchOnButton[touch] = nil
     }
   }

@@ -639,7 +639,7 @@ keyboards:
           - action: space
             width: available
             label:
-              loadingText: "仓输入法"
+              loadingText: "MyIME"
               text: "空格"
           - action: character(,)
             label: "，"
@@ -806,7 +806,7 @@ keyboards:
           - action: space
             width: available
             label:
-              loadingText: "仓输入法"
+              loadingText: "MyIME"
               text: "空格"
           - action: character(，)
             label: "，"

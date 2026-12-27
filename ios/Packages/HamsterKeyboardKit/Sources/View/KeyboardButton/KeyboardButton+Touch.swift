@@ -9,6 +9,23 @@ import HamsterKit
 import OSLog
 import UIKit
 
+enum SpaceHoldIntent {
+  case pending, cursor, voice
+
+  mutating func move(from start: CGPoint, to current: CGPoint) -> Bool {
+    guard self == .pending,
+          hypot(current.x - start.x, current.y - start.y) >= KeyboardSurfaceStyle.holdMovement else { return false }
+    self = .cursor
+    return true
+  }
+
+  mutating func hold() -> Bool {
+    guard self == .pending else { return false }
+    self = .voice
+    return true
+  }
+}
+
 public extension KeyboardButton {
   // 系统地球图标添加选择系统输入方案
   @objc func handleInputModeListFromView(from: UIView, with: UIEvent) {
@@ -25,6 +42,7 @@ public extension KeyboardButton {
     }
     touchBeginTimestamp = touch.timestamp
     dragStartLocation = touch.location(in: self)
+    spaceHoldIntent = item.action == .space && keyboardContext.offersSpaceVoice ? .pending : nil
     tryTriggerLongPressAfterDelay()
     tryTriggerRepeatAfterDelay()
   }
@@ -48,6 +66,11 @@ public extension KeyboardButton {
       }
     }
 
+    if spaceHoldIntent == .voice {
+      endSpaceVoice(cancelled: touch.phase == .cancelled)
+      return
+    }
+
     // 取消状态不触发 .release
     if touch.phase != .cancelled {
       // 轻扫手势不触发 release
@@ -67,6 +90,7 @@ public extension KeyboardButton {
   }
 
   func tryHandleCancel() {
+    endSpaceVoice(cancelled: true)
     isPressed = false
     updateButtonStyle(isPressed: false)
     touchBeginTimestamp = nil
@@ -86,10 +110,17 @@ public extension KeyboardButton {
   func tryTriggerLongPressAfterDelay() {
     let date = Date.now
     longPressDate = date
-    DispatchQueue.main.asyncAfter(deadline: .now() + longPressDelay) { [weak self] in
+    let delay = spaceHoldIntent == nil ? longPressDelay : KeyboardSurfaceStyle.holdDuration
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
       guard let self = self else { return }
       guard self.longPressDate == date else { return }
-      self.longPressAction()
+      if self.spaceHoldIntent != nil {
+        guard self.spaceHoldIntent?.hold() == true else { return }
+        self.shouldApplyReleaseAction = false
+        self.spaceVoiceSession = self.keyboardContext.startSpaceVoice?()
+      } else {
+        self.longPressAction()
+      }
     }
   }
 
@@ -108,6 +139,17 @@ public extension KeyboardButton {
     guard let startLocation = dragStartLocation else { return }
     let currentPoint = touch.location(in: self)
     lastDragLocation = currentPoint
+
+    if spaceHoldIntent != nil {
+      if spaceHoldIntent?.move(from: startLocation, to: currentPoint) == true {
+        longPressAction()
+        dragAction(start: startLocation, current: startLocation)
+      }
+      if spaceHoldIntent == .cursor {
+        dragAction(start: startLocation, current: currentPoint)
+      }
+      return
+    }
 
     /// 划动手势应在长按手势之前触发
     if let touchBeginTimestamp = touchBeginTimestamp, touch.timestamp - touchBeginTimestamp < longPressDelay {
@@ -178,7 +220,14 @@ public extension KeyboardButton {
     shouldApplyReleaseAction = shouldApplyReleaseAction && !context.hasSelectedAction
   }
 
+  private func endSpaceVoice(cancelled: Bool) {
+    guard let id = spaceVoiceSession else { return }
+    spaceVoiceSession = nil
+    keyboardContext.endSpaceVoice?(id, cancelled)
+  }
+
   func resetGestureState() {
+    spaceHoldIntent = nil
     lastDragLocation = nil
     shouldApplyReleaseAction = true
   }

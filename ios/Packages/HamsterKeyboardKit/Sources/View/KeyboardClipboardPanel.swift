@@ -15,10 +15,13 @@ final class KeyboardClipboardPanel: UIView, UITableViewDataSource, UITableViewDe
   private var confirmingClear = false
 
   private let table = UITableView(frame: .zero, style: .plain)
-  private let message = UILabel()
-  private let back = UIButton(type: .system)
-  private let clear = UIButton(type: .system)
-  private let cancel = UIButton(type: .system)
+  private var palette = KeyboardSurfaceStyle()
+  private let messageScroll = UIScrollView()
+  private let message = KeyboardSurfaceStyle.label(style: .footnote)
+  private let back = KeyboardSurfaceButton("剪贴板", symbol: "arrow.left", label: "返回键盘，剪贴板",
+                                           textStyle: .headline)
+  private let clear = KeyboardSurfaceButton("清空", shape: .card, textStyle: .footnote)
+  private let cancel = KeyboardSurfaceButton("取消", shape: .card, textStyle: .footnote)
 
   init(store: ClipboardHistoryStore, hasFullAccess: @escaping () -> Bool,
        onInsert: @escaping (String) -> Void, onReturn: @escaping () -> Void) {
@@ -28,17 +31,13 @@ final class KeyboardClipboardPanel: UIView, UITableViewDataSource, UITableViewDe
     super.init(frame: .zero)
     translatesAutoresizingMaskIntoConstraints = false
 
-    back.setTitle("返回", for: .normal)
-    back.accessibilityLabel = "返回键盘"
     back.addAction(UIAction { _ in onReturn() }, for: .touchUpInside)
     clear.addAction(UIAction { [weak self] _ in self?.clearTapped() }, for: .touchUpInside)
-    cancel.setTitle("取消", for: .normal)
     cancel.accessibilityLabel = "取消清空"
     cancel.addAction(UIAction { [weak self] _ in self?.setConfirmation(false) }, for: .touchUpInside)
 
     let spacer = UIView()
-    let header = UIStackView(arrangedSubviews: [back, spacer, cancel, clear])
-    header.spacing = 12
+    let header = KeyboardSurfaceStyle.stack([back, spacer, cancel, clear])
     header.translatesAutoresizingMaskIntoConstraints = false
     addSubview(header)
 
@@ -46,28 +45,30 @@ final class KeyboardClipboardPanel: UIView, UITableViewDataSource, UITableViewDe
     table.dataSource = self
     table.delegate = self
     table.rowHeight = UITableView.automaticDimension
-    table.estimatedRowHeight = 48
+    table.estimatedRowHeight = KeyboardSurfaceStyle.minimumHeight + KeyboardSurfaceStyle.padding
     table.register(UITableViewCell.self, forCellReuseIdentifier: "entry")
     table.translatesAutoresizingMaskIntoConstraints = false
     addSubview(table)
 
     message.textAlignment = .center
     message.numberOfLines = 0
-    message.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(message)
+    messageScroll.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(messageScroll)
+    KeyboardSurfaceStyle.scroll(messageScroll, content: message)
 
+    let inset = KeyboardSurfaceStyle.padding
     NSLayoutConstraint.activate([
-      header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-      header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-      header.topAnchor.constraint(equalTo: topAnchor),
-      header.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
+      header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+      header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
+      header.topAnchor.constraint(equalTo: topAnchor, constant: inset),
       table.topAnchor.constraint(equalTo: header.bottomAnchor),
-      table.leadingAnchor.constraint(equalTo: leadingAnchor),
-      table.trailingAnchor.constraint(equalTo: trailingAnchor),
-      table.bottomAnchor.constraint(equalTo: bottomAnchor),
-      message.centerYAnchor.constraint(equalTo: table.centerYAnchor),
-      message.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-      message.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+      table.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+      table.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
+      table.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -inset),
+      messageScroll.topAnchor.constraint(equalTo: table.topAnchor),
+      messageScroll.leadingAnchor.constraint(equalTo: table.leadingAnchor),
+      messageScroll.trailingAnchor.constraint(equalTo: table.trailingAnchor),
+      messageScroll.bottomAnchor.constraint(equalTo: table.bottomAnchor),
     ])
     reloadHistory()
   }
@@ -77,11 +78,14 @@ final class KeyboardClipboardPanel: UIView, UITableViewDataSource, UITableViewDe
     fatalError("init(coder:) has not been implemented")
   }
 
-  func setStyle(_ style: CandidateBarStyle) {
-    backgroundColor = style.toolbarButtonBackgroundColor
-    tintColor = style.toolbarButtonFrontColor
-    message.textColor = tintColor
-    table.separatorColor = tintColor.withAlphaComponent(0.25)
+  func setStyle(_ style: KeyboardSurfaceStyle) {
+    palette = style
+    backgroundColor = style.background
+    tintColor = style.icon
+    message.textColor = style.secondaryText
+    [back, clear, cancel].forEach { $0.palette = style }
+    table.layer.cornerRadius = KeyboardSurfaceStyle.cardRadius
+    table.separatorColor = .separator
     table.reloadData()
   }
 
@@ -107,7 +111,7 @@ final class KeyboardClipboardPanel: UIView, UITableViewDataSource, UITableViewDe
     table.reloadData()
     setConfirmation(confirmingClear && entries.contains { !$0.isPinned })
     self.message.text = confirmingClear ? "清空所有未固定记录？" : message
-    self.message.isHidden = self.message.text == nil
+    messageScroll.isHidden = self.message.text == nil
     table.isHidden = confirmingClear || entries.isEmpty
   }
 
@@ -115,11 +119,11 @@ final class KeyboardClipboardPanel: UIView, UITableViewDataSource, UITableViewDe
     confirmingClear = isConfirming
     cancel.isHidden = !isConfirming
     clear.isHidden = !rows.contains { !$0.isPinned }
-    clear.setTitle(isConfirming ? "确认清空" : "清空", for: .normal)
+    clear.caption = isConfirming ? "确认清空" : "清空"
     clear.accessibilityLabel = isConfirming ? "确认清空未固定记录" : "清空未固定记录"
     if !rows.isEmpty {
       message.text = isConfirming ? "清空所有未固定记录？" : nil
-      message.isHidden = !isConfirming
+      messageScroll.isHidden = !isConfirming
       table.isHidden = isConfirming
     }
   }
@@ -155,12 +159,12 @@ final class KeyboardClipboardPanel: UIView, UITableViewDataSource, UITableViewDe
     let entry = rows[indexPath.row]
     var content = cell.defaultContentConfiguration()
     content.text = entry.preview
-    content.textProperties.color = tintColor
+    content.textProperties.color = palette.text
     content.textProperties.numberOfLines = 2
     content.image = entry.isPinned ? UIImage(systemName: "pin.fill") : nil
-    content.imageProperties.tintColor = tintColor
+    content.imageProperties.tintColor = palette.icon
     cell.contentConfiguration = content
-    cell.backgroundColor = .clear
+    cell.backgroundColor = palette.card
     cell.accessibilityTraits = .button
     cell.accessibilityLabel = entry.isPinned ? "已固定，" + entry.preview : entry.preview
     cell.accessibilityHint = "插入剪贴板文本"

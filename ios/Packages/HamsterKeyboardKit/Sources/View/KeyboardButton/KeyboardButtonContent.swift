@@ -21,6 +21,16 @@ public class KeyboardButtonContentView: NibLessView {
   private var oldBounds: CGRect = .zero
   private let languageLabels: (primary: String, secondary: String)?
   private let secondaryLanguageLabel = UILabel()
+  private lazy var voiceHint: UILabel = {
+    let label = KeyboardSurfaceStyle.label("长按说话", style: .caption2)
+    label.font = .systemFont(ofSize: KeyboardSurfaceStyle.hintSize)
+    label.textAlignment = .center
+    label.adjustsFontSizeToFitWidth = true
+    label.minimumScaleFactor = 0.65
+    label.isAccessibilityElement = false
+    label.textColor = style.swipeForegroundColor
+    return label
+  }()
 
   private lazy var spaceContentView: SpaceContentView = {
     let view = SpaceContentView(keyboardContext: keyboardContext, rimeContext: rimeContext, item: item, style: style, spaceText: buttonText)
@@ -46,7 +56,9 @@ public class KeyboardButtonContentView: NibLessView {
 
   private lazy var contentView: UIView = {
     let view: UIView
-    if action == .space && keyboardContext.keyboardType.isChineseNineGrid {
+    if action == .space && keyboardContext.offersSpaceVoice && keyboardContext.keyboardType.isChineseNineGrid {
+      view = voiceHint
+    } else if action == .space && keyboardContext.keyboardType.isChineseNineGrid {
       view = imageContentView
     } else if languageLabels != nil {
       view = textContentView
@@ -135,6 +147,7 @@ public class KeyboardButtonContentView: NibLessView {
   }
 
   override public func setupAppearance() {
+    if contentView === voiceHint { voiceHint.textColor = style.swipeForegroundColor ?? .secondaryLabel }
     upSwipeLabel.textColor = style.swipeForegroundColor
     downSwipeLabel.textColor = style.swipeForegroundColor
     if languageLabels != nil {

@@ -126,6 +126,11 @@ struct KeyboardVoiceDraft {
     return false
   }
 
+  var showsMarkedText: Bool {
+    if case .marked = mode { return true }
+    return false
+  }
+
   var hasMark: Bool {
     if case .unused = mode { return false }
     return true

@@ -27,6 +27,7 @@ final class KeyboardVoiceController {
   private var lastDraftText: String?
   private var meter: Double = 0
 
+  var isHostActive: Bool { active }
   var isPresenting: Bool { panel != nil }
   private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
@@ -75,12 +76,29 @@ final class KeyboardVoiceController {
     }
   }
 
+  func startHeld() -> UUID? {
+    guard session == nil else { return nil }
+    start()
+    return session?.id
+  }
+
+  func endHold(_ id: UUID, cancelled: Bool) {
+    guard let session, session.id == id else { return }
+    if cancelled {
+      cancelDirect(clearMark: true)
+    } else if session.acknowledged {
+      finish(send: false)
+    }
+    // Early release leaves the session recording once the app acknowledges it.
+  }
+
   func start() {
     guard let keyboard, visible, active, session == nil else { return }
     guard keyboard.textDocumentProxy.isSecureTextEntry != true else {
       keyboard.showVoiceMessage("密码框不能使用语音输入。")
       return
     }
+    dismissPanel()
     let started = KeyboardVoiceTransfer.begin(
       hasFullAccess: keyboard.hasFullAccess,
       beforeRequest: {
@@ -113,13 +131,14 @@ final class KeyboardVoiceController {
       let now = uptime
       ackDeadline = now + VoiceSessionStore.acknowledgementTimeout(for: level)
       heartbeatAt = now + 1
-      if let panel { panel.removeFromSuperview() }
-      let panel = KeyboardVoicePanel()
+      dismissPanel()
+      let panel = KeyboardVoicePanel(style: keyboard.keyboardSurfaceStyle)
       self.panel = panel
       panel.cancel = { [weak self] in self?.cancelDirect(clearMark: true) }
       panel.finish = { [weak self] send in self?.finish(send: send) }
       panel.backspace = { [weak self] in self?.backspace() }
-      panel.translatesAutoresizingMaskIntoConstraints = false
+      panel.retry = { [weak self] in self?.start() }
+      // Keep the original touch view in the hierarchy until the held space key releases.
       keyboard.view.addSubview(panel)
       NSLayoutConstraint.activate([
         panel.leadingAnchor.constraint(equalTo: keyboard.view.leadingAnchor),
@@ -127,6 +146,7 @@ final class KeyboardVoiceController {
         panel.topAnchor.constraint(equalTo: keyboard.view.topAnchor),
         panel.bottomAnchor.constraint(equalTo: keyboard.view.bottomAnchor),
       ])
+      KeyboardSurfaceStyle.reveal(panel)
       task = Task { [weak self] in
         while let self, self.session?.id == id {
           self.poll()
@@ -162,6 +182,9 @@ final class KeyboardVoiceController {
       // An update may have arrived while the host was still applying the mark.
       lastDraftText = nil
       displayDraft(session.transcript)
+      panel?.render(session.finishing ? "正在完成识别…" : "正在听", text: session.transcript,
+                    level: session.finishing ? 0 : meter, canFinish: !session.finishing,
+                    showsDraft: draft.showsMarkedText)
     }
     if !session.acknowledged && now >= ackDeadline {
       let reason = launchFailure ?? .init(session.attempt == .background ? "background.ack" : "standby.ack",
@@ -205,7 +228,7 @@ final class KeyboardVoiceController {
       meter = level
       displayDraft(text)
       panel?.render(session.finishing ? "正在完成识别…" : "正在听", text: text, level: level,
-                    canFinish: !session.finishing)
+                    canFinish: !session.finishing, showsDraft: draft.showsMarkedText)
     case .fallback:
       // These say nothing about whether a background start works.
       let temporary = ["audio.permission", "audio.busy"].contains(launchFailure?.step ?? "")
@@ -219,18 +242,21 @@ final class KeyboardVoiceController {
         return
       }
       apply(draft.finish(text, send: send, context: context(proxy)), to: proxy)
-      cancelDirect(clearMark: false)
-      if text.isEmpty && !send { keyboard.showVoiceMessage("没有识别到文字，请重说。") }
+      if text.isEmpty && !send {
+        showFailure("没有识别到文字，请重说。")
+      } else {
+        cancelDirect(clearMark: false)
+      }
     case let .failed(message):
-      cancelDirect(clearMark: true)
-      keyboard?.showVoiceMessage(message)
+      showFailure(message, clearMark: true)
     }
   }
 
   private func finish(send: Bool) {
     guard let session, session.acknowledged, !session.finishing else { return }
     self.session?.finish(send: send)
-    panel?.render("正在完成识别…", text: session.transcript, level: 0, canFinish: false)
+    panel?.render("正在完成识别…", text: session.transcript, level: 0, canFinish: false,
+                  showsDraft: draft.showsMarkedText)
     if (try? direct.command(.finish, for: session.id)) != true {
       receiveDirect()
       if self.session != nil { handle(.failed("语音连接已断开，请重试。")) }
@@ -241,7 +267,7 @@ final class KeyboardVoiceController {
     session?.backspace()
     guard let session else { return }
     displayDraft(session.transcript)
-    panel?.render("正在听", text: session.transcript, level: meter, canFinish: !session.finishing)
+    panel?.render("正在听", text: session.transcript, level: meter, canFinish: !session.finishing, showsDraft: draft.showsMarkedText)
   }
 
   private func displayDraft(_ text: String) {
@@ -283,8 +309,21 @@ final class KeyboardVoiceController {
     self.legacy = nil
   }
 
-  private func cancelDirect(clearMark: Bool) {
-    guard let session else { return }
+  private func showFailure(_ message: String, clearMark: Bool = false) {
+    cancelDirect(clearMark: clearMark, keepPanel: true)
+    panel?.showFailure(message)
+  }
+
+  private func dismissPanel() {
+    panel?.removeFromSuperview()
+    panel = nil
+  }
+
+  private func cancelDirect(clearMark: Bool, keepPanel: Bool = false) {
+    guard let session else {
+      if !keepPanel { dismissPanel() }
+      return
+    }
     self.session = nil
     task?.cancel()
     task = nil
@@ -295,8 +334,7 @@ final class KeyboardVoiceController {
     draft = KeyboardVoiceDraft()
     probeAt = nil
     lastDraftText = nil
-    panel?.removeFromSuperview()
-    panel = nil
+    if !keepPanel { dismissPanel() }
     target = nil
   }
 

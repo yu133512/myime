@@ -19,6 +19,21 @@ class SpaceContentView: NibLessView {
   /// 是否首次加载空格
   private var firstLoadingSpace = true
   private var subscriptions = Set<AnyCancellable>()
+  private lazy var hint: UILabel = {
+    let label = KeyboardSurfaceStyle.label("长按说话", style: .caption2)
+    label.font = .systemFont(ofSize: KeyboardSurfaceStyle.hintSize)
+    label.textAlignment = .center
+    label.adjustsFontSizeToFitWidth = true
+    label.minimumScaleFactor = 0.65
+    label.isAccessibilityElement = false
+    return label
+  }()
+  private var showsVoiceHint: Bool {
+    keyboardContext.offersSpaceVoice && !keyboardContext.keyboardType.isCustom && !keyboardContext.keyboardType.isNumber
+  }
+  private var showsConfiguredLabel: Bool {
+    !keyboardContext.labelTextForSpaceButton.isEmpty || keyboardContext.showCurrentInputSchemaNameForSpaceButton
+  }
 
   private lazy var loadingLabel: UILabel = {
     let label = UILabel(frame: .zero)
@@ -90,6 +105,10 @@ class SpaceContentView: NibLessView {
   }
 
   func setupView() {
+    if showsVoiceHint {
+      hint.textColor = style.swipeForegroundColor ?? .secondaryLabel
+      addSubview(hint)
+    }
     /// 数字键盘不显示加载文字
     if !isShowLoadingText {
       addSubview(textView)
@@ -102,6 +121,7 @@ class SpaceContentView: NibLessView {
     addSubview(loadingLabel)
 
     textView.alpha = showTextViewAlphaValue
+    if showsVoiceHint { hint.alpha = showTextViewAlphaValue }
     addSubview(textView)
   }
 
@@ -115,10 +135,20 @@ class SpaceContentView: NibLessView {
       loadingLabel.frame = oldBounds
     }
     textView.frame = oldBounds
+    if showsVoiceHint {
+      if showsConfiguredLabel {
+        let height = hint.font.lineHeight
+        hint.frame = CGRect(x: 0, y: oldBounds.height - height, width: oldBounds.width, height: height)
+        textView.frame.size.height -= height
+      } else {
+        hint.frame = oldBounds
+      }
+    }
   }
 
   override func setupAppearance() {
     loadingLabel.textColor = style.foregroundColor
+    if showsVoiceHint { hint.textColor = style.swipeForegroundColor ?? .secondaryLabel }
     textView.setStyle(style)
   }
 
@@ -148,6 +178,7 @@ class SpaceContentView: NibLessView {
         self.loadingLabel.alpha = 1
         self.loadingLabel.text = optionState
         self.textView.alpha = 0
+        if self.showsVoiceHint { self.hint.alpha = 0 }
         loadingAnimate()
       }
       .store(in: &subscriptions)
@@ -172,6 +203,7 @@ class SpaceContentView: NibLessView {
         self.loadingLabel.text = nil
         self.rimeContext.optionState = nil
         self.textView.alpha = 1
+        if self.showsVoiceHint { self.hint.alpha = 1 }
         self.firstLoadingSpace = false
       }
     }

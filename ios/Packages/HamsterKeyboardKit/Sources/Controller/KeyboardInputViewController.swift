@@ -36,6 +36,10 @@ import UIKit
  您可能会注意到，KeyboardKit 自己的视图使用初始化器参数而非环境对象。这是有意为之，以便更好地传达每个视图的依赖关系。
  */
 open class KeyboardInputViewController: UIInputViewController, KeyboardController {
+  var keyboardSurfaceStyle: KeyboardSurfaceStyle {
+    KeyboardSurfaceStyle(theme: (keyboardAppearance as? StandardKeyboardAppearance)?.hamsterColor())
+  }
+
   private lazy var voiceInput = KeyboardVoiceController(keyboard: self)
   private weak var voiceMessage: UILabel?
 
@@ -297,6 +301,10 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
 
   open func viewWillSetupKeyboard() {
     keyboardContext.textDocumentProxy = textDocumentProxy
+    keyboardContext.startSpaceVoice = { [weak self] in self?.voiceInput.startHeld() }
+    keyboardContext.endSpaceVoice = { [weak self] id, cancelled in
+      self?.voiceInput.endHold(id, cancelled: cancelled)
+    }
     let keyboardRootView = KeyboardRootView(
       keyboardLayoutProvider: keyboardLayoutProvider,
       appearance: keyboardAppearance,
@@ -381,7 +389,7 @@ open class KeyboardInputViewController: UIInputViewController, KeyboardControlle
     let proxy = textDocumentProxy
     return KeyboardAIAccess(
       isSecure: proxy.isSecureTextEntry == true, hasFullAccess: hasFullAccess,
-      isActive: voiceHostIsActive && viewIfLoaded?.window != nil
+      isActive: voiceInput.isHostActive && viewIfLoaded?.window != nil
         && aiDocumentID == document && proxy.documentIdentifier == document
     )
   }

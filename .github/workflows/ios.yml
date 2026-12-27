@@ -132,9 +132,60 @@ jobs:
         working-directory: ios
         run: make schema
       - name: Run Swift package tests
+        if: ${{ matrix.package != 'HamsterKeyboardKit' }}
         env:
           SWIFT_PACKAGE: ${{ matrix.package }}
         run: python3 scripts/ios/test_package.py "ios/Packages/$SWIFT_PACKAGE"
+      - name: Run HamsterKeyboardKit tests with a result bundle
+        if: ${{ matrix.package == 'HamsterKeyboardKit' }}
+        shell: bash
+        run: |
+          simulator="$(PYTHONPATH=scripts/ios python3 -c 'from test_package import simulator; print(simulator())' | tail -n 1)"
+          cd ios/Packages/HamsterKeyboardKit
+          scheme="$(xcodebuild -list -json | python3 -c 'import json, sys; groups = json.load(sys.stdin); names = next(group["schemes"] for group in groups.values() if "schemes" in group); print(next(name for name in ("HamsterKeyboardKit-Package", "HamsterKeyboardKit") if name in names))')"
+          xcodebuild test -scheme "$scheme" -destination "platform=iOS Simulator,id=$simulator" \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/HamsterKeyboardKit.xcresult" \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Export keyboard screen attachments
+        if: ${{ !cancelled() && matrix.package == 'HamsterKeyboardKit' }}
+        shell: bash
+        run: |
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/HamsterKeyboardKit.xcresult" \
+            --output-path "$RUNNER_TEMP/keyboard-attachments"
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import shutil
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          exported = root / "keyboard-attachments"
+          output = root / "myime-ios-screens"
+          output.mkdir()
+          screens = ("nine-key", "26-key", "voice", "functions", "ai", "clipboard")
+          expected = {f"myime-{screen}-{style}" for screen in screens for style in ("light", "dark")}
+          found = set()
+          for test in json.loads((exported / "manifest.json").read_text(encoding="utf-8")):
+              for attachment in test["attachments"]:
+                  name = re.search(r"myime-[a-z0-9-]+-(?:light|dark)", attachment["suggestedHumanReadableName"])
+                  if name and name[0] in expected:
+                      image = exported / attachment["exportedFileName"]
+                      with image.open("rb") as stream:
+                          if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                              raise SystemExit(f"{image.name} is not a PNG")
+                      shutil.copyfile(image, output / f"{name[0]}.png")
+                      found.add(name[0])
+          if found != expected:
+              raise SystemExit(f"Missing keyboard screens: {sorted(expected - found)}")
+          PY
+      - name: Upload MyIME keyboard screens
+        if: ${{ !cancelled() && matrix.package == 'HamsterKeyboardKit' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: myime-ios-screens
+          path: ${{ runner.temp }}/myime-ios-screens/*.png
+          if-no-files-found: error
 
 
   voice-test:

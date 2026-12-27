@@ -78,7 +78,7 @@ class SymbolsVerticalView: NibLessView {
   }
 
   override func setupAppearance() {
-    shapeLayer.fillColor = style.shadowColor.cgColor
+    shapeLayer.fillColor = style.shadowColor.resolvedColor(with: traitCollection).cgColor
     shapeLayer.path = bounds.isEmpty ? nil : underPath.cgPath
   }
 
@@ -101,7 +101,7 @@ class SymbolsVerticalView: NibLessView {
 
   /// 底部深色样式路径
   var underPath: UIBezierPath {
-    CAShapeLayer.underPath(size: CGSize(width: frame.size.width, height: frame.size.height + 1), cornerRadius: style.cornerRadius)
+    CAShapeLayer.underPath(size: CGSize(width: frame.size.width, height: frame.size.height + KeyboardSurfaceStyle.keyEdge), cornerRadius: style.cornerRadius)
   }
 }
 

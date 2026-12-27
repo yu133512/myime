@@ -58,6 +58,8 @@ public class KeyboardButton: UIControl {
 
   // 按钮按下状态
   var isPressed = false
+  var spaceHoldIntent: SpaceHoldIntent?
+  var spaceVoiceSession: UUID?
 
   /// 按钮长按开始时间
   var longPressDate: Date? = nil
@@ -142,10 +144,16 @@ public class KeyboardButton: UIControl {
     return .standard(for: keyboardContext)
   }
 
+  private var visualInsets: UIEdgeInsets {
+    guard !keyboardContext.keyboardType.isCustom else { return item.insets }
+    let halfGap = KeyboardSurfaceStyle.spacing / 2
+    return UIEdgeInsets(top: halfGap, left: halfGap, bottom: halfGap, right: halfGap)
+  }
+
   /// input呼出样式
   var inputCalloutStyle: KeyboardInputCalloutStyle {
     var style = appearance.inputCalloutStyle
-    let insets = item.insets
+    let insets = visualInsets
     style.callout.buttonInset = insets
     return style
   }
@@ -153,7 +161,7 @@ public class KeyboardButton: UIControl {
   /// 长按呼出样式
   var actionCalloutStyle: KeyboardActionCalloutStyle {
     var style = appearance.actionCalloutStyle
-    let insets = item.insets
+    let insets = visualInsets
     style.callout.buttonInset = insets
     return style
   }
@@ -202,15 +210,27 @@ public class KeyboardButton: UIControl {
       isAccessibilityElement = true
       accessibilityTraits = .button
       accessibilityLabel = "删除"
-    } else if item.action == .space && keyboardContext.keyboardType.isChineseNineGrid {
+    } else if item.action == .space {
       isAccessibilityElement = true
       accessibilityTraits = .button
       accessibilityLabel = "空格"
+      if keyboardContext.offersSpaceVoice { accessibilityHint = "长按说话" }
     } else if let labels = keyboardContext.nineGridLanguageLabels(for: item.action) {
       isAccessibilityElement = true
       accessibilityTraits = .button
       accessibilityLabel = "中英切换"
       accessibilityValue = "当前：" + labels.primary
+    } else if !isSpacer, item.action != .nextKeyboard {
+      isAccessibilityElement = true
+      accessibilityTraits = .button
+      accessibilityLabel = item.key?.label.text ?? appearance.buttonText(for: item.action)
+      if accessibilityLabel?.isEmpty != false {
+        switch item.action {
+        case .shift: accessibilityLabel = "切换大小写"
+        case .cleanSpellingArea: accessibilityLabel = "清除拼写"
+        default: accessibilityLabel = nil
+        }
+      }
     }
 
     setupButtonContentView()
@@ -219,7 +239,7 @@ public class KeyboardButton: UIControl {
   override public func accessibilityActivate() -> Bool {
     guard isAccessibilityElement, accessibilityLabel != nil else { return super.accessibilityActivate() }
     actionHandler.handle(.press, on: item.action)
-    actionHandler.handle(.release, on: item.action)
+    releaseAction()
     return true
   }
 
@@ -268,7 +288,7 @@ public class KeyboardButton: UIControl {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
 
-      let insets = item.insets
+      let insets = visualInsets
       // Logger.statistics.debug("button layoutSubviews(): row: \(self.row), column: \(self.column), rowHeight: \(insets.yamlString)")
 
       let bounds = oldBounds.inset(by: insets)
@@ -278,7 +298,7 @@ public class KeyboardButton: UIControl {
         buttonContentView.layer.cornerRadius = cornerRadius
         if enableButtonUnderBorder {
           buttonContentView.layer.addSublayer(underShadowShape)
-          underShadowShape.path = calculatorUnderPath(bounds: CGSize(width: bounds.width, height: bounds.height + 1), cornerRadius: cornerRadius).cgPath
+          underShadowShape.path = calculatorUnderPath(bounds: CGSize(width: bounds.width, height: bounds.height + KeyboardSurfaceStyle.keyEdge), cornerRadius: cornerRadius).cgPath
           underShadowShape.fillColor = normalButtonStyle.shadow?.color.cgColor
         }
       }
@@ -357,7 +377,7 @@ extension KeyboardButton {
 
     inputCalloutView.setText(buttonText)
 
-    let insets = item.insets
+    let insets = visualInsets
     inputCalloutView.frame = self.frame.inset(by: insets)
     self.superview?.addSubview(inputCalloutView)
     inputCalloutView.setNeedsLayout()

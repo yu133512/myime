@@ -61,15 +61,7 @@ open class StandardKeyboardAppearance: KeyboardAppearance {
   /// 应用于整个键盘的背景样式。
   open var backgroundStyle: KeyboardBackgroundStyle {
     var style = KeyboardBackgroundStyle.standard
-    style.backgroundColor = UIColor.white.withAlphaComponent(0.001)
-
-    // 开启键盘配色
-    if let hamsterColor = hamsterColor() {
-      style.backgroundColor = hamsterColor.backColor
-    } else if keyboardContext.keyboardType.isChineseNineGrid {
-      style.backgroundColor = hamsterUIColor.standardKeyboardBackground.resolvedColor(with: keyboardContext.traitCollection)
-    }
-
+    style.backgroundColor = KeyboardSurfaceStyle(theme: hamsterColor()).background
     return style
   }
 
@@ -91,15 +83,15 @@ open class StandardKeyboardAppearance: KeyboardAppearance {
       )
     }
 
-    let backColor = hamsterUIColor.standardDarkButtonBackground(for: keyboardContext)
+    let backColor = KeyboardSurfaceStyle.functionKey
     return NonStandardKeyboardStyle(
       backgroundColor: backColor,
-      pressedBackgroundColor: pressedBackgroundColor,
+      pressedBackgroundColor: KeyboardSurfaceStyle.pressedKey,
       foregroundColor: foregroundColor,
       pressedForegroundColor: foregroundColor,
       borderColor: .clear,
       shadowColor: nineGridLightShadow ?? hamsterUIColor.standardButtonShadow,
-      cornerRadius: keyboardContext.keyboardType.isChineseNineGrid ? 6 : keyboardLayoutConfiguration.buttonCornerRadius
+      cornerRadius: KeyboardSurfaceStyle.keyRadius
     )
   }
 
@@ -250,8 +242,8 @@ open class StandardKeyboardAppearance: KeyboardAppearance {
       candidateTextFont: candidateTextFont,
       candidateCommentFont: candidateCommentFont,
       toolbarButtonFrontColor: .secondaryLabel,
-      toolbarButtonBackgroundColor: hamsterUIColor.standardButtonBackground(for: keyboardContext),
-      toolbarButtonPressedBackgroundColor: .tertiarySystemFill
+      toolbarButtonBackgroundColor: KeyboardSurfaceStyle.key,
+      toolbarButtonPressedBackgroundColor: KeyboardSurfaceStyle.pressedKey
     )
   }
 
@@ -281,8 +273,7 @@ open class StandardKeyboardAppearance: KeyboardAppearance {
       swipeForegroundColor: UIColor.secondaryLabel,
       font: buttonFont(for: action),
       swipeFont: swipeFont,
-      // cornerRadius: buttonCornerRadius(for: action),
-      cornerRadius: 5,
+      cornerRadius: buttonCornerRadius(for: action),
       border: buttonBorderStyle(for: action),
       shadow: buttonShadowStyle(for: action)
     )
@@ -409,7 +400,7 @@ open class StandardKeyboardAppearance: KeyboardAppearance {
   ///
   /// 用于特定操作的圆角半径。
   open func buttonCornerRadius(for action: KeyboardAction) -> CGFloat {
-    keyboardContext.keyboardType.isChineseNineGrid ? 6 : keyboardLayoutConfiguration.buttonCornerRadius
+    KeyboardSurfaceStyle.keyRadius
   }
 
   open func buttonCornerRadius(for action: KeyboardAction, hamsterColor: HamsterKeyboardColor) -> CGFloat {
@@ -635,44 +626,19 @@ extension KeyboardAction {
 
   /// 按键空闲状态的背景颜色
   func buttonBackgroundColorForIdleState(for context: KeyboardContext) -> UIColor {
-    if context.keyboardType.isChineseNineGrid {
-      switch self {
-      case .keyboardType(.alphabetic), .keyboardType(.numericNineGrid):
-        return HamsterUIColor.shared.standardButtonBackground(for: context)
-      case .primary:
-        return HamsterUIColor.shared.standardDarkButtonBackground(for: context)
-      default: break
-      }
-    }
-    // 数字九宫格分类符号按键颜色调整
-    if isClassifySymbolicOfLight {
-      return HamsterUIColor.shared.standardButtonBackground(for: context)
-    }
-    if isUppercasedShiftAction { return buttonBackgroundColorForPressedState(for: context) }
+    if isPrimaryAction { return KeyboardSurfaceStyle().primary }
+    if isUppercasedShiftAction { return KeyboardSurfaceStyle.key }
+    if isClassifySymbolicOfLight { return KeyboardSurfaceStyle.key }
     if isSystemAction || isSymbolOfDarkAction || isCharacterOfDarkAction || isCleanSpellingArea {
-      return HamsterUIColor.shared.standardDarkButtonBackground(for: context)
+      return KeyboardSurfaceStyle.functionKey
     }
-    if isPrimaryAction { return UIColor.systemBlue }
-    if isUppercasedShiftAction { return HamsterUIColor.shared.standardButtonBackground(for: context) }
-    return HamsterUIColor.shared.standardButtonBackground(for: context)
+    return KeyboardSurfaceStyle.key
   }
 
   /// 按键按下状态的背景颜色
   func buttonBackgroundColorForPressedState(for context: KeyboardContext) -> UIColor {
-    if context.keyboardType.isChineseNineGrid, isPrimaryAction {
-      return HamsterUIColor.shared.standardButtonBackground(for: context)
-    }
-    // 数字九宫格分类符号按键颜色调整
-    if isClassifySymbolicOfLight {
-      return context.hasDarkColorScheme ? HamsterUIColor.shared.standardButtonBackground(for: context) : .white
-    }
-
-    if isSystemAction || isSymbolOfDarkAction || isCharacterOfDarkAction || isCleanSpellingArea {
-      return context.hasDarkColorScheme ? HamsterUIColor.shared.standardButtonBackground(for: context) : .white
-    }
-    if isPrimaryAction { return context.hasDarkColorScheme ? HamsterUIColor.shared.standardDarkButtonBackground(for: context) : .white }
-    if isUppercasedShiftAction { return HamsterUIColor.shared.standardDarkButtonBackground(for: context) }
-    return HamsterUIColor.shared.standardDarkButtonBackground(for: context)
+    if isPrimaryAction { return KeyboardSurfaceStyle.primaryPressed }
+    return KeyboardSurfaceStyle.pressedKey
   }
 
   /// 全部状态下按键的前景色
@@ -704,17 +670,11 @@ extension KeyboardAction {
 
   /// 空闲状态下按键的前景色
   func buttonForegroundColorForIdleState(for context: KeyboardContext) -> UIColor {
-    let standard = HamsterUIColor.shared.standardButtonForeground(for: context)
-    if isSystemAction { return standard }
-    if isPrimaryAction, !context.keyboardType.isChineseNineGrid { return .white }
-    return standard
+    isPrimaryAction ? KeyboardSurfaceStyle().primaryText : .label
   }
 
   /// 按下状态下按键的前景色
   func buttonForegroundColorForPressedState(for context: KeyboardContext) -> UIColor {
-    let standard = HamsterUIColor.shared.standardButtonForeground(for: context)
-    if isSystemAction { return standard }
-    if isPrimaryAction { return context.hasDarkColorScheme ? .white : standard }
-    return standard
+    buttonForegroundColorForIdleState(for: context)
   }
 }

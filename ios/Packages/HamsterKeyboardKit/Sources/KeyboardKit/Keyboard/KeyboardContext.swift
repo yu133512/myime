@@ -212,6 +212,11 @@ public class KeyboardContext: ObservableObject {
    */
   @Published
   public var spaceLongPressBehavior = SpaceLongPressBehavior.moveInputCursor
+  var startSpaceVoice: (@MainActor () -> UUID?)?
+  var endSpaceVoice: (@MainActor (UUID, Bool) -> Void)?
+  var offersSpaceVoice: Bool {
+    spaceLongPressBehavior == .moveInputCursor && startSpaceVoice != nil
+  }
 
   /**
    The main text document proxy.
