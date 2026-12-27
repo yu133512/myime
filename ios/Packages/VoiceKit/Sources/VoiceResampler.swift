@@ -40,19 +40,24 @@ final class VoiceResampler {
     }
     var remaining = input
     var error: NSError?
-    let status = converter.convert(to: buffer, error: &error) { _, inputStatus in
-      if let data = remaining {
-        remaining = nil
-        inputStatus.pointee = .haveData
-        return data
+    var result: [Float] = []
+    while true {
+      let status = converter.convert(to: buffer, error: &error) { _, inputStatus in
+        if let data = remaining {
+          remaining = nil
+          inputStatus.pointee = .haveData
+          return data
+        }
+        inputStatus.pointee = input == nil ? .endOfStream : .noDataNow
+        return nil
       }
-      inputStatus.pointee = input == nil ? .endOfStream : .noDataNow
-      return nil
+      if let error { throw error }
+      guard status != .error, let samples = buffer.floatChannelData?[0] else {
+        throw VoiceError.audioUnavailable
+      }
+      result.append(contentsOf: UnsafeBufferPointer(start: samples, count: Int(buffer.frameLength)))
+      // A full buffer can leave converted audio behind.
+      guard status == .haveData, buffer.frameLength > 0 else { return result }
     }
-    if let error { throw error }
-    guard status != .error, let samples = buffer.floatChannelData?[0] else {
-      throw VoiceError.audioUnavailable
-    }
-    return Array(UnsafeBufferPointer(start: samples, count: Int(buffer.frameLength)))
   }
 }

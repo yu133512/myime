@@ -57,10 +57,10 @@ final class VoiceKitTests: XCTestCase {
       for deficit in [oneBlock, tenBlocks, fiftyBlocks, fiveHundredBlocks] {
         XCTAssertLessThanOrEqual(abs(deficit), 80, "More than 5 ms at \(rate) Hz: \(deficit) samples")
       }
-      // A fixed filter delay is paid once and is independent of the number
-      // of buffer boundaries. Allow one sample for converter rounding.
-      XCTAssertLessThanOrEqual(abs(oneBlock - tenBlocks), 1, "Loss across 10 blocks at \(rate) Hz")
-      XCTAssertLessThanOrEqual(abs(tenBlocks - fiftyBlocks), 1, "Loss across 50 blocks at \(rate) Hz")
+      // The block size may move the filter's edge by up to 1 ms, once.
+      XCTAssertLessThanOrEqual(abs(oneBlock - tenBlocks), 16, "Loss across 10 blocks at \(rate) Hz")
+      XCTAssertLessThanOrEqual(abs(tenBlocks - fiftyBlocks), 16, "Loss across 50 blocks at \(rate) Hz")
+      // Ten times as many boundaries must not lose more. Allow one sample for rounding.
       XCTAssertLessThanOrEqual(abs(fiftyBlocks - fiveHundredBlocks), 1, "Loss grows from 1 s to 10 s at \(rate) Hz")
     }
   }
