@@ -12,9 +12,13 @@ struct KeyboardSurfaceStyle {
   static let holdDuration: TimeInterval = 0.35
   static let holdMovement: CGFloat = 6
   static let cardHeight: CGFloat = 58
-  static let waveformHeight: CGFloat = 27
-  static let waveformCount = 15
-  static let waveformMinimum: CGFloat = 3
+  static let waveformHeight: CGFloat = 50
+  static let waveformMinimum: CGFloat = 5
+  static let waveformBar: CGFloat = 4
+  static let waveformShape: [Double] = [0.24, 0.44, 0.72, 1, 0.6, 0.88, 0.52, 0.76, 0.36, 0.2]
+  static let voiceKeyWidth: CGFloat = 66
+  static let voiceKeyHeight: CGFloat = 48
+  static let voiceDoneHeight: CGFloat = 56
   static let hintSize: CGFloat = 11
   static let toolbarTitleLimit: CGFloat = 16
   static let panelIconLimit: CGFloat = 22
@@ -31,6 +35,7 @@ struct KeyboardSurfaceStyle {
 
   var background = Self.keyboard
   var card = Self.key
+  var function = Self.functionKey
   var pressed = Self.pressedKey
   var text = UIColor.label
   var secondaryText = UIColor.secondaryLabel
@@ -43,6 +48,7 @@ struct KeyboardSurfaceStyle {
     guard let theme else { return }
     background = theme.backColor
     card = theme.buttonBackColor
+    function = theme.buttonBackColor
     pressed = theme.buttonPressedBackColor
     text = theme.buttonFrontColor
     secondaryText = theme.buttonSwipeFrontColor
@@ -91,7 +97,7 @@ struct KeyboardSurfaceStyle {
 
 @MainActor
 final class KeyboardSurfaceButton: UIButton {
-  enum Shape { case plain, card, capsule, primary }
+  enum Shape { case plain, card, function, capsule, primary }
 
   var palette = KeyboardSurfaceStyle() { didSet { setNeedsUpdateConfiguration() } }
   var caption: String? { didSet { setNeedsUpdateConfiguration() } }
@@ -132,6 +138,15 @@ final class KeyboardSurfaceButton: UIButton {
     setNeedsUpdateConfiguration()
   }
 
+  private var idleBackground: UIColor {
+    switch shape {
+    case .plain: return .clear
+    case .card, .capsule: return palette.card
+    case .function: return palette.function
+    case .primary: return palette.primary
+    }
+  }
+
   override func updateConfiguration() {
     var config = UIButton.Configuration.plain()
     let base = shape == .primary ? palette.primaryText : palette.text
@@ -158,10 +173,10 @@ final class KeyboardSurfaceButton: UIButton {
     config.baseForegroundColor = foreground
     let pressed = shape == .primary && palette.pressedText == nil ? KeyboardSurfaceStyle.primaryPressed : palette.pressed
     config.background.backgroundColor = isHighlighted || isSelected ? pressed : (
-      shape == .primary ? palette.primary : (shape == .plain ? .clear : palette.card)
+      idleBackground
     )
     config.cornerStyle = shape == .capsule || shape == .primary ? .capsule : .fixed
-    config.background.cornerRadius = KeyboardSurfaceStyle.cardRadius
+    config.background.cornerRadius = shape == .function ? KeyboardSurfaceStyle.keyRadius : KeyboardSurfaceStyle.cardRadius
     configuration = config
     alpha = isEnabled ? 1 : 0.55
   }

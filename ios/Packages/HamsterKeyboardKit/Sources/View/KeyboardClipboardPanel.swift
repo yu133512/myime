@@ -61,7 +61,7 @@ final class KeyboardClipboardPanel: UIView, UITableViewDataSource, UITableViewDe
       header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
       header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
       header.topAnchor.constraint(equalTo: topAnchor, constant: inset),
-      table.topAnchor.constraint(equalTo: header.bottomAnchor),
+      table.topAnchor.constraint(equalTo: header.bottomAnchor, constant: KeyboardSurfaceStyle.spacing),
       table.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
       table.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
       table.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -inset),
@@ -165,6 +165,12 @@ final class KeyboardClipboardPanel: UIView, UITableViewDataSource, UITableViewDe
     content.imageProperties.tintColor = palette.icon
     cell.contentConfiguration = content
     cell.backgroundColor = palette.card
+    // A short list ends above the table's own rounded corners.
+    let isLast = indexPath.row == rows.count - 1
+    cell.layer.cornerRadius = isLast ? KeyboardSurfaceStyle.cardRadius : 0
+    cell.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+    cell.layer.masksToBounds = isLast
+    cell.separatorInset = isLast ? .init(top: 0, left: 0, bottom: 0, right: .greatestFiniteMagnitude) : table.separatorInset
     cell.accessibilityTraits = .button
     cell.accessibilityLabel = entry.isPinned ? "已固定，" + entry.preview : entry.preview
     cell.accessibilityHint = "插入剪贴板文本"

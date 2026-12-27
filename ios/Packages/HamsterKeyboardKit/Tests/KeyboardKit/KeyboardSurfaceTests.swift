@@ -173,6 +173,12 @@ final class KeyboardSurfaceTests: XCTestCase {
     keyboard.frame = host.view.bounds
     host.view.addSubview(keyboard)
     child.didMove(toParent: host)
+    // Traits, and with them the dark colors, only reach views inside a window.
+    let window = UIWindow(frame: host.view.frame)
+    window.overrideUserInterfaceStyle = traits.userInterfaceStyle
+    window.rootViewController = host
+    window.isHidden = false
+    defer { window.isHidden = true }
 
     keyboard.makeAIPanel = { action, onReturn in
       KeyboardAIPanel(action: action, access: { .allowed }, readSource: { _ in .selection("我们明天下午见。") },
@@ -223,6 +229,8 @@ final class KeyboardSurfaceTests: XCTestCase {
     }
     host.view.layoutIfNeeded()
     keyboard.layoutIfNeeded()
+    XCTAssertEqual(keyboard.traitCollection.userInterfaceStyle, traits.userInterfaceStyle, screen.rawValue)
+    XCTAssertEqual(keyboard.bounds.size, CGSize(width: width, height: height), screen.rawValue)
     try inspect(keyboard)
   }
 

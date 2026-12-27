@@ -11,7 +11,7 @@ final class KeyboardVoicePanel: UIView {
   private let transcript = KeyboardSurfaceStyle.label(style: .body)
   private let privacy = KeyboardSurfaceStyle.label("只在本机识别，不上传", style: .footnote)
   private let waveform = UIStackView()
-  private let bars = (0..<KeyboardSurfaceStyle.waveformCount).map { _ in UIView() }
+  private let bars = KeyboardSurfaceStyle.waveformShape.map { _ in UIView() }
   private var heights: [NSLayoutConstraint] = []
   private lazy var cancelButton = button("取消") { [weak self] in self?.cancel?() }
   private lazy var keyboardButton = button(symbol: "keyboard", label: "返回键盘") { [weak self] in self?.cancel?() }
@@ -19,8 +19,8 @@ final class KeyboardVoicePanel: UIView {
     guard let self else { return }
     if failed { retry?() } else { finish?(false) }
   }
-  private lazy var sendButton = button("发送", shape: .primary) { [weak self] in self?.finish?(true) }
-  private lazy var deleteButton = button(symbol: "delete.left", label: "退格", shape: .card) { [weak self] in
+  private lazy var sendButton = button("发送", shape: .function) { [weak self] in self?.finish?(true) }
+  private lazy var deleteButton = button(symbol: "delete.left", label: "退格", shape: .function) { [weak self] in
     self?.backspace?()
   }
   private var failed = false
@@ -41,14 +41,16 @@ final class KeyboardVoicePanel: UIView {
     let header = KeyboardSurfaceStyle.stack([cancelButton, title, keyboardButton])
     header.alignment = .center
     cancelButton.widthAnchor.constraint(equalTo: keyboardButton.widthAnchor).isActive = true
-    keyboardButton.setContentHuggingPriority(.required, for: .horizontal)
+    // Below the 44-point minimum width, which a required priority would override.
+    keyboardButton.setContentHuggingPriority(.init(600), for: .horizontal)
 
     waveform.alignment = .center
-    waveform.distribution = .fillEqually
-    waveform.spacing = KeyboardSurfaceStyle.spacing / 2
+    waveform.spacing = KeyboardSurfaceStyle.waveformBar
+    waveform.translatesAutoresizingMaskIntoConstraints = false
     for bar in bars {
-      bar.layer.cornerRadius = KeyboardSurfaceStyle.spacing / 3
+      bar.layer.cornerRadius = KeyboardSurfaceStyle.waveformBar / 2
       waveform.addArrangedSubview(bar)
+      bar.widthAnchor.constraint(equalToConstant: KeyboardSurfaceStyle.waveformBar).isActive = true
       let height = bar.heightAnchor.constraint(equalToConstant: KeyboardSurfaceStyle.waveformMinimum)
       height.isActive = true
       heights.append(height)
@@ -56,8 +58,15 @@ final class KeyboardVoicePanel: UIView {
 
     let controls = KeyboardSurfaceStyle.stack([deleteButton, doneButton, sendButton])
     deleteButton.widthAnchor.constraint(equalTo: sendButton.widthAnchor).isActive = true
-    sendButton.setContentHuggingPriority(.required, for: .horizontal)
-    let stack = KeyboardSurfaceStyle.stack([header, transcript, waveform, controls, privacy], axis: .vertical)
+    controls.alignment = .center
+    controls.spacing = KeyboardSurfaceStyle.padding
+    sendButton.setContentHuggingPriority(.init(600), for: .horizontal)
+    // The meter takes the height left by the other rows, so the controls stay at the bottom.
+    let meter = UIView()
+    meter.addSubview(waveform)
+    let compactMeter = meter.heightAnchor.constraint(equalToConstant: KeyboardSurfaceStyle.waveformHeight)
+    compactMeter.priority = .fittingSizeLevel
+    let stack = KeyboardSurfaceStyle.stack([header, transcript, meter, controls, privacy], axis: .vertical)
     let scroll = UIScrollView()
     scroll.translatesAutoresizingMaskIntoConstraints = false
     addSubview(scroll)
@@ -67,7 +76,17 @@ final class KeyboardVoicePanel: UIView {
       scroll.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor),
       scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+      stack.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor,
+                                    constant: -2 * KeyboardSurfaceStyle.padding),
+      meter.heightAnchor.constraint(greaterThanOrEqualToConstant: KeyboardSurfaceStyle.waveformHeight),
+      compactMeter,
       waveform.heightAnchor.constraint(equalToConstant: KeyboardSurfaceStyle.waveformHeight),
+      waveform.centerXAnchor.constraint(equalTo: meter.centerXAnchor),
+      waveform.centerYAnchor.constraint(equalTo: meter.centerYAnchor),
+      sendButton.widthAnchor.constraint(greaterThanOrEqualToConstant: KeyboardSurfaceStyle.voiceKeyWidth),
+      sendButton.heightAnchor.constraint(greaterThanOrEqualToConstant: KeyboardSurfaceStyle.voiceKeyHeight),
+      deleteButton.heightAnchor.constraint(equalTo: sendButton.heightAnchor),
+      doneButton.heightAnchor.constraint(greaterThanOrEqualToConstant: KeyboardSurfaceStyle.voiceDoneHeight),
     ])
     setStyle(style)
     render("正在准备麦克风…", text: "", level: 0, canFinish: false)
@@ -94,9 +113,7 @@ final class KeyboardVoicePanel: UIView {
       setNeedsLayout()
     }
     let meter = level.isFinite ? min(1, max(0, level)) : 0
-    let center = bars.count / 2
-    for (index, height) in heights.enumerated() {
-      let envelope = 1 - Double(abs(index - center)) / Double(bars.count)
+    for (height, envelope) in zip(heights, KeyboardSurfaceStyle.waveformShape) {
       height.constant = KeyboardSurfaceStyle.waveformMinimum +
         (KeyboardSurfaceStyle.waveformHeight - KeyboardSurfaceStyle.waveformMinimum) * CGFloat(meter * envelope)
     }
