@@ -54,13 +54,16 @@ public final class AIClient {
   private let store: AISettingsStore
   private let transport: any AITransport
   private var isRunning = false
+  /// The service and model that turned down a request to skip thinking, so that later requests need one try.
+  private var rejectsSkipping: String?
 
   init(store: AISettingsStore, transport: any AITransport) {
     self.store = store
     self.transport = transport
   }
 
-  public func perform(_ action: AIAction, text: String) async throws -> [String] {
+  /// `skipsThinking` asks a reasoning model to answer at once. A service that refuses gets the plain request.
+  public func perform(_ action: AIAction, text: String, skipsThinking: Bool = false) async throws -> [String] {
     try Task.checkCancellation()
     try AIWire.validate(text)
     guard !isRunning else { throw AIError.busy }
@@ -68,7 +71,24 @@ public final class AIClient {
     defer { isRunning = false }
 
     let credentials = try store.credentials()
-    let body = try AIWire.body(model: credentials.model, action: action, text: text)
+    let service = credentials.endpoint.url.absoluteString + "\n" + credentials.model
+    guard skipsThinking, rejectsSkipping != service else {
+      return try await ask(credentials, action, text, skipsThinking: false)
+    }
+    do {
+      return try await ask(credentials, action, text, skipsThinking: true)
+    } catch AIError.requestRejected {
+      let result = try await ask(credentials, action, text, skipsThinking: false)
+      rejectsSkipping = service
+      return result
+    }
+  }
+
+  private func ask(
+    _ credentials: (endpoint: AIEndpoint, model: String, key: String), _ action: AIAction, _ text: String,
+    skipsThinking: Bool
+  ) async throws -> [String] {
+    let body = try AIWire.body(model: credentials.model, action: action, text: text, skipsThinking: skipsThinking)
     let response = try await send(to: credentials.endpoint.url, key: credentials.key, body: body)
     return try AIWire.result(action: action, status: response.status, data: response.data)
   }

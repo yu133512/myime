@@ -43,6 +43,9 @@ struct AISettingsPage: View {
   @State private var request: Task<Void, Never>?
   @State private var running: RequestKind?
 
+  @State private var refines = true
+  @State private var skipsThinking = true
+
   @State private var choosesKey = false
   @State private var picksFile = false
   @State private var imported: AIConfigFile?
@@ -102,7 +105,17 @@ struct AISettingsPage: View {
         if let message { Text(message).foregroundStyle(.secondary) }
       } footer: {
         Text("测试使用已保存的配置，只发送固定短句「\(AIClient.connectionTestText)」。请先保存修改。")
-        Text("点击 AI 按钮时，会把所显示的那段文字发给你填写的接口。配置好以后，语音输入说完的文字也会自动发去整理，可在「语音输入」里关闭。费用和数据政策由该服务商决定。")
+        Text("点击 AI 按钮时，会把所显示的那段文字发给你填写的接口。配置好以后，语音输入说完的文字也会自动发去整理，可在下面关闭。费用和数据政策由该服务商决定。")
+      }
+
+      Section {
+        Toggle("说完用 AI 整理", isOn: $refines)
+          .onChange(of: refines) { VoiceRefinement.isEnabled = $0 }
+        Toggle("语音整理关闭深度思考", isOn: $skipsThinking)
+          .onChange(of: skipsThinking) { VoiceRefinement.skipsThinking = $0 }
+          .disabled(!refines)
+      } footer: {
+        Text("关闭深度思考后整理更快，适合 DeepSeek 等会先思考再回答的模型。服务不支持时自动按普通方式整理。不影响润色、纠错、翻译和回复。")
       }
 
       Section {
@@ -138,7 +151,11 @@ struct AISettingsPage: View {
       }
     }
     // Keep what the user typed if the page appears again before it is saved.
-    .onAppear { refresh(fillFields: address.isEmpty && model.isEmpty) }
+    .onAppear {
+      refines = VoiceRefinement.isEnabled
+      skipsThinking = VoiceRefinement.skipsThinking
+      refresh(fillFields: address.isEmpty && model.isEmpty)
+    }
     .onDisappear {
       guard models == nil else { return }
       cancelRequest()

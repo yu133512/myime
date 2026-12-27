@@ -228,6 +228,49 @@ class AIHttpTest : FunSpec({
         }
     }
 
+    test("a service that refuses to skip thinking gets the plain request, and is remembered") {
+        val directory = createTemporaryDirectory()
+        val store = AISettingsStore(directory, MemoryMasterKey())
+        store.save(AISettings("https://example.com/v1", "m"), "sk")
+        val skipped = mutableListOf<Boolean>()
+        var refusal: AIError? = null
+        var refusesAll = false
+        val client = AIClient(store, { _, _, data ->
+            val skips = "\"thinking\":{\"type\":\"disabled\"}" in data!!.decodeToString()
+            skipped += skips
+            refusal?.let { if (skips || refusesAll) fail(it) }
+            OK.encodeToByteArray()
+        }) { sharedPrompts() }
+        suspend fun sent(skipThinking: Boolean = true): List<Boolean> {
+            skipped.clear()
+            client.perform(AIAction.Dictation, "你号", skipThinking) shouldBe listOf("好")
+            return skipped.toList()
+        }
+
+        sent(skipThinking = false) shouldBe listOf(false)
+        sent() shouldBe listOf(true)
+
+        // Other problems are not retried, and a request that fails either way proves nothing.
+        refusal = AIError.RateLimited
+        skipped.clear()
+        errorOf { client.perform(AIAction.Dictation, "你号", true) } shouldBe AIError.RateLimited
+        skipped shouldBe listOf(true)
+        refusal = AIError.RequestRejected
+        refusesAll = true
+        repeat(2) {
+            skipped.clear()
+            errorOf { client.perform(AIAction.Dictation, "你号", true) } shouldBe AIError.RequestRejected
+            skipped shouldBe listOf(true, false)
+        }
+
+        refusesAll = false
+        sent() shouldBe listOf(true, false)
+        sent() shouldBe listOf(false)
+        store.save(AISettings("https://example.com/v1", "other"), "")
+        sent() shouldBe listOf(true, false)
+        directory.deleteRecursively()
+    }
+
     test("the client runs one request at a time and recovers") {
         val gate = CompletableDeferred<ByteArray>()
         val sent = mutableListOf<String>()

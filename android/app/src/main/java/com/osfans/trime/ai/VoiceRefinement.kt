@@ -17,7 +17,10 @@ internal object VoiceRefinement {
             AIClient.shared.configurationError() == null
 
     suspend fun refine(text: String): String? =
-        refine(text, TIMEOUT_MS) { AIClient.shared.perform(AIAction.Dictation, it).firstOrNull() }
+        refine(text, TIMEOUT_MS) {
+            val skipThinking = AppPrefs.defaultInstance().internal.voiceAISkipThinking.getValue()
+            AIClient.shared.perform(AIAction.Dictation, it, skipThinking).firstOrNull()
+        }
 
     suspend fun refine(text: String, timeoutMs: Long, perform: suspend (String) -> String?): String? {
         val result = try {

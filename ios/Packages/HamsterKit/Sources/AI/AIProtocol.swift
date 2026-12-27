@@ -154,8 +154,12 @@ enum AIWire {
       let role: String
       let content: String
     }
+    struct Thinking: Codable, Equatable {
+      let type: String
+    }
     let model: String
     let messages: [Message]
+    var thinking: Thinking?
   }
 
   private struct Prompts: Decodable {
@@ -189,7 +193,8 @@ enum AIWire {
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AIError.emptyResult }
   }
 
-  static func body(model: String, action: AIAction, text: String) throws -> Data {
+  /// Only `skipsThinking` adds a field that not every service knows.
+  static func body(model: String, action: AIAction, text: String, skipsThinking: Bool = false) throws -> Data {
     try validate(text)
     let prompts = try? JSONDecoder().decode(Prompts.self, from: bundledJSON("prompts"))
     guard let prompts, prompts.version == 1, let prompt = prompts.actions[action.rawValue]
@@ -206,7 +211,7 @@ enum AIWire {
       .init(role: "system", content: prompt.replacingOccurrences(of: "{start}", with: start)
         .replacingOccurrences(of: "{end}", with: end)),
       .init(role: "user", content: start + "\n" + text + "\n" + end),
-    ])
+    ], thinking: skipsThinking ? .init(type: "disabled") : nil)
     return try JSONEncoder().encode(request)
   }
 

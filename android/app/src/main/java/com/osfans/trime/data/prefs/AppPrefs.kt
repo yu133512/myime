@@ -88,12 +88,14 @@ class AppPrefs(
         companion object {
             const val PID = "general__pid"
             const val VOICE_AI_REFINEMENT = "voice_ai_refinement"
+            const val VOICE_AI_SKIP_THINKING = "voice_ai_skip_thinking"
         }
 
         val pid = int(PID, 0)
 
         /** Shown in the AI settings. */
         val voiceAIRefinement = bool(VOICE_AI_REFINEMENT, true)
+        val voiceAISkipThinking = bool(VOICE_AI_SKIP_THINKING, true)
     }
 
     class General(

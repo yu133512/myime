@@ -20,15 +20,30 @@ internal class AIClient(
     private val wire by lazy { AIWire(prompts()) }
     private val running = AtomicBoolean()
 
-    suspend fun perform(action: AIAction, text: String): List<String> {
+    /** The service and model that turned down a request to skip thinking, so that later requests need one try. */
+    @Volatile
+    private var rejectsSkipping: Pair<String, String>? = null
+
+    /** [skipThinking] asks a reasoning model to answer at once. A service that refuses gets the plain request. */
+    suspend fun perform(action: AIAction, text: String, skipThinking: Boolean = false): List<String> {
         AIWire.validate(text)
         return exclusive {
-            val (credentials, body) = withContext(io) {
-                store.credentials().let { it to wire.body(it.model, action, text) }
+            val credentials = withContext(io) { store.credentials() }
+            val service = credentials.endpoint.url to credentials.model
+            if (!skipThinking || rejectsSkipping == service) return@exclusive ask(credentials, action, text, false)
+            try {
+                ask(credentials, action, text, true)
+            } catch (failure: AIException) {
+                if (failure.error != AIError.RequestRejected) throw failure
+                ask(credentials, action, text, false).also { rejectsSkipping = service }
             }
-            val response = transport.send(credentials.endpoint, credentials.key, body)
-            withContext(io) { AIWire.result(action, response) }
         }
+    }
+
+    private suspend fun ask(credentials: AICredentials, action: AIAction, text: String, skipThinking: Boolean): List<String> {
+        val body = withContext(io) { wire.body(credentials.model, action, text, skipThinking) }
+        val response = transport.send(credentials.endpoint, credentials.key, body)
+        return withContext(io) { AIWire.result(action, response) }
     }
 
     /** Lists the models for settings that may not be saved yet. Sends the key and no text. */

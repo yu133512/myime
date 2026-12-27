@@ -39,13 +39,14 @@ final class VoiceViewController: UITableViewController, VoicePageRouting {
   private lazy var restartButton = button("开始录音", action: #selector(start))
   private lazy var copyButton = button("复制", action: #selector(copyResult))
   private lazy var standbyButton = button("待命时长", action: #selector(standbySettings))
+  private let refinementToggle = UISwitch()
   private lazy var refinementRow: UIView = {
     let label = UILabel()
     label.text = "说完用 AI 整理"
     label.font = .preferredFont(forTextStyle: .body)
     label.adjustsFontForContentSizeCategory = true
     label.numberOfLines = 0
-    let toggle = UISwitch()
+    let toggle = refinementToggle
     toggle.isOn = VoiceRefinement.isEnabled
     toggle.accessibilityLabel = label.text
     toggle.addAction(UIAction { [weak toggle] _ in
@@ -130,6 +131,8 @@ final class VoiceViewController: UITableViewController, VoicePageRouting {
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    // The AI settings have the same switch.
+    refinementToggle.isOn = VoiceRefinement.isEnabled
     visible = true
     startWhenActive()
   }

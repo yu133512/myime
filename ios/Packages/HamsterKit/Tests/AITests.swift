@@ -279,6 +279,49 @@ final class AITests: XCTestCase {
   }
 
   @MainActor
+  func testAServiceThatRefusesToSkipThinkingGetsThePlainRequestAndIsRemembered() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = AISettingsStore(directory: directory, keychain: FakeAIKeychain())
+    try store.save(.init(address: "https://example.invalid/v1", model: "model"), key: "fixture")
+
+    func sent(_ client: AIClient, _ transport: FakeAITransport, skips: Bool = true) async throws -> [String?] {
+      let before = await transport.requests.count
+      let result = try await client.perform(.dictation, text: "你号", skipsThinking: skips)
+      XCTAssertEqual(result, ["result"])
+      return try await transport.requests.dropFirst(before).map {
+        try JSONDecoder().decode(AIWire.Request.self, from: XCTUnwrap($0.httpBody)).thinking?.type
+      }
+    }
+
+    let willing = FakeAITransport()
+    let client = AIClient(store: store, transport: willing)
+    let plain = try await sent(client, willing, skips: false)
+    XCTAssertEqual(plain, [nil])
+    let fast = try await sent(client, willing)
+    XCTAssertEqual(fast, ["disabled"])
+
+    let refusing = FakeAITransport(refusesSkipping: 400)
+    let other = AIClient(store: store, transport: refusing)
+    let first = try await sent(other, refusing)
+    XCTAssertEqual(first, ["disabled", nil])
+    let second = try await sent(other, refusing)
+    XCTAssertEqual(second, [nil])
+    try store.save(.init(address: "https://example.invalid/v1", model: "other"), key: "")
+    let changed = try await sent(other, refusing)
+    XCTAssertEqual(changed, ["disabled", nil])
+
+    // Other problems are not retried.
+    let limited = FakeAITransport(refusesSkipping: 429)
+    do {
+      _ = try await AIClient(store: store, transport: limited).perform(.dictation, text: "你号", skipsThinking: true)
+      XCTFail("Expected the rate limit")
+    } catch { XCTAssertEqual(error as? AIError, .rateLimited) }
+    let count = await limited.requests.count
+    XCTAssertEqual(count, 1)
+  }
+
+  @MainActor
   func testCancellationAndSameClientSingleRequest() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -342,11 +385,14 @@ private actor FakeAITransport: AITransport {
   private let error: URLError?
   private let suspendFirstRequest: Bool
   private let reply: String
+  private let refusesSkipping: Int?
 
-  init(error: URLError? = nil, suspendFirstRequest: Bool = false,
+  /// `refusesSkipping` is the status for requests that ask to skip thinking.
+  init(error: URLError? = nil, suspendFirstRequest: Bool = false, refusesSkipping: Int? = nil,
        reply: String = #"{"choices":[{"message":{"content":"result"},"finish_reason":"stop"}]}"#) {
     self.error = error
     self.reply = reply
+    self.refusesSkipping = refusesSkipping
     self.suspendFirstRequest = suspendFirstRequest
   }
 
@@ -361,6 +407,9 @@ private actor FakeAITransport: AITransport {
     waiter = nil
     if suspendFirstRequest && requests.count == 1 { try await Task.sleep(nanoseconds: 5_000_000_000) }
     if let error { throw error }
+    if let refusesSkipping, let body = request.httpBody, String(decoding: body, as: UTF8.self).contains("thinking") {
+      return (refusesSkipping, Data())
+    }
     return (200, Data(reply.utf8))
   }
 }

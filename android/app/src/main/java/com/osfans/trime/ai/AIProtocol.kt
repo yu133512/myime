@@ -140,9 +140,12 @@ internal class AIWire(promptsJson: String) {
     private class Prompts(val version: Int, val actions: Map<String, String>)
 
     @Serializable
-    private class Request(val model: String, val messages: List<Message>) {
+    private class Request(val model: String, val messages: List<Message>, val thinking: Thinking? = null) {
         @Serializable
         class Message(val role: String, val content: String)
+
+        @Serializable
+        class Thinking(val type: String)
     }
 
     @Serializable
@@ -166,7 +169,8 @@ internal class AIWire(promptsJson: String) {
         null
     }.orEmpty()
 
-    fun body(model: String, action: AIAction, text: String): ByteArray {
+    /** Only [skipThinking] adds a field that not every service knows. */
+    fun body(model: String, action: AIAction, text: String, skipThinking: Boolean = false): ByteArray {
         validate(text)
         val prompt = prompts[action.key] ?: fail(AIError.InvalidResponse)
         var index = 0
@@ -183,6 +187,7 @@ internal class AIWire(promptsJson: String) {
                 Request.Message("system", prompt.replace("{start}", start).replace("{end}", end)),
                 Request.Message("user", "$start\n$text\n$end"),
             ),
+            if (skipThinking) Request.Thinking("disabled") else null,
         )
         return json.encodeToString(request).encodeToByteArray()
     }

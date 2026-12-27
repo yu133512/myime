@@ -11,13 +11,22 @@ public enum VoiceRefinement {
     set { UserDefaults.hamster.set(newValue, forKey: enabledKey) }
   }
 
+  private static let skipsThinkingKey = "voiceAISkipsThinking"
+
+  public static var skipsThinking: Bool {
+    get { UserDefaults.hamster.object(forKey: skipsThinkingKey) as? Bool ?? true }
+    set { UserDefaults.hamster.set(newValue, forKey: skipsThinkingKey) }
+  }
+
   /// Without a saved key, voice input stays entirely on the device.
   public static var isAvailable: Bool {
     isEnabled && (try? AISettingsStore().status().hasKey) == true
   }
 
   public static func refine(_ text: String) async -> String? {
-    await refine(text, timeout: 8) { try await AIClient.shared.perform(.dictation, text: $0).first }
+    await refine(text, timeout: 8) {
+      try await AIClient.shared.perform(.dictation, text: $0, skipsThinking: skipsThinking).first
+    }
   }
 
   static func refine(

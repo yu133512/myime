@@ -55,9 +55,11 @@ class AISettingsFragment : Fragment() {
     private lateinit var test: Button
     private lateinit var status: TextView
     private lateinit var refinement: SwitchCompat
+    private lateinit var skipThinking: SwitchCompat
     private lateinit var share: Button
     private lateinit var import: Button
     private val refinementEnabled = AppPrefs.defaultInstance().internal.voiceAIRefinement
+    private val skipThinkingEnabled = AppPrefs.defaultInstance().internal.voiceAISkipThinking
     private val requests = mutableMapOf<Button, Job>()
     private var canShareKey = false
 
@@ -130,16 +132,22 @@ class AISettingsFragment : Fragment() {
         }
         note("测试使用已保存的配置，只发送固定短句「${AIClient.TEST_TEXT}」。请先保存修改。")
 
-        refinement = SwitchCompat(context).apply {
-            text = "说完用 AI 整理"
+        fun switch(label: String, checked: Boolean, changed: (Boolean) -> Unit) = SwitchCompat(context).apply {
+            text = label
             textSize = 16f
             minHeight = dp(48)
             isSaveEnabled = false
-            isChecked = refinementEnabled.getValue()
-            setOnCheckedChangeListener { _, checked -> refinementEnabled.setValue(checked) }
+            isChecked = checked
+            setOnCheckedChangeListener { _, value -> changed(value) }
             column.addView(this)
         }
+        refinement = switch("说完用 AI 整理", refinementEnabled.getValue()) {
+            refinementEnabled.setValue(it)
+            skipThinking.isEnabled = it
+        }
         note("语音输入说完后，把识别出的文字发给 AI 改错字、补标点，再写入输入框。录音不会上传。没有保存 Key 时不联网。")
+        skipThinking = switch("语音整理关闭深度思考", skipThinkingEnabled.getValue()) { skipThinkingEnabled.setValue(it) }
+        note("开启后整理更快，适合 DeepSeek 等会先思考再回答的模型。服务不支持时自动按普通方式整理。不影响润色、纠错、翻译和回复。")
 
         share = button("分享配置给别人", ::confirmShare)
         import = button("导入别人的配置") { pickFile.launch(arrayOf("*/*")) }
@@ -152,6 +160,7 @@ class AISettingsFragment : Fragment() {
         if (savedInstanceState == null) shareDirectory.deleteRecursively()
         val supported = AISettingsStore.systemMasterKey != null
         for (item in listOf(address, key, model, models, save, deleteKey, test, refinement, share, import)) item.isEnabled = supported
+        skipThinking.isEnabled = supported && refinement.isChecked
         if (supported) load(fillFields = true) else status.text = AIError.Unsupported.message
     }
 

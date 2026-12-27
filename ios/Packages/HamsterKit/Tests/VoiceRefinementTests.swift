@@ -47,4 +47,13 @@ final class VoiceRefinementTests: XCTestCase {
     XCTAssertFalse(VoiceRefinement.isEnabled)
     XCTAssertFalse(VoiceRefinement.isAvailable)
   }
+
+  func testSkippingThinkingIsOnUntilTurnedOff() {
+    let previous = VoiceRefinement.skipsThinking
+    defer { VoiceRefinement.skipsThinking = previous }
+    UserDefaults.hamster.removeObject(forKey: "voiceAISkipsThinking")
+    XCTAssertTrue(VoiceRefinement.skipsThinking)
+    VoiceRefinement.skipsThinking = false
+    XCTAssertFalse(VoiceRefinement.skipsThinking)
+  }
 }

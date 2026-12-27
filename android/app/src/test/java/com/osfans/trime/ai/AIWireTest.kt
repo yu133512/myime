@@ -91,6 +91,12 @@ class AIWireTest : FunSpec({
         Json.parseToJsonElement(body).jsonObject.keys shouldBe setOf("model", "messages")
     }
 
+    test("skipping thinking only adds its own field") {
+        val plain = Json.parseToJsonElement(wire.body("m", AIAction.Dictation, "你号").decodeToString()).jsonObject
+        val fast = Json.parseToJsonElement(wire.body("m", AIAction.Dictation, "你号", true).decodeToString()).jsonObject
+        fast shouldBe plain + ("thinking" to JsonObject(mapOf("type" to JsonPrimitive("disabled"))))
+    }
+
     test("counts what the user sees as one character") {
         AIWire.isTooLong("字".repeat(6000)) shouldBe false
         AIWire.isTooLong("字".repeat(6001)) shouldBe true
