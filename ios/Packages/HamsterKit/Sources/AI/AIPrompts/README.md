@@ -6,6 +6,10 @@
 
 `cases.json` 记录 `name`、`action`、`input`、`request`、HTTP `status` 和 `response`，以及预期的 `result` 数组或 `error` 错误分类。样例使用虚构输入和模型。iOS 打包副本由 `scripts/tests/check_step1.py` 按字节校验。
 
+## 获取模型列表
+
+用户点「获取模型」时发送 `GET {base}/models`，只带 Key，不带正文。地址和 Key 取自输入框，可以尚未保存；Key 留空时，仅当主机与已保存的相同才使用已保存的 Key。读取 `data` 数组中的 `id`，去掉外围空白、重复项和不可用的名称（规则同下面的模型名），按字母排序后让用户选择。
+
 ## 分享配置的文件
 
 UTF-8 编码的 JSON，文件名为 `MyIME-AI配置.json`，不超过 16 KB：

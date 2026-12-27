@@ -7,7 +7,6 @@ public struct AIConfigFile: Equatable, Sendable {
   static let sizeLimit = 16 * 1024
   private static let format = "myime-ai-config"
   private static let version = 1
-  private static let modelLimit = 200
 
   public let settings: AISettings
   public let key: String?
@@ -35,9 +34,7 @@ public struct AIConfigFile: Equatable, Sendable {
     else { throw AIError.invalidConfig }
 
     let model = content.model.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !model.isEmpty, model.utf16.count <= Self.modelLimit,
-          !model.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
-    else { throw AIError.invalidConfig }
+    guard AIWire.isModelName(model) else { throw AIError.invalidConfig }
     let key = content.key?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     try AISettingsStore.validateKey(key)
     let address = try AIEndpoint(content.address).base.absoluteString

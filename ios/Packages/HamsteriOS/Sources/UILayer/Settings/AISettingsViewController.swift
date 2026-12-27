@@ -38,12 +38,22 @@ struct AISettingsPage: View {
   @State private var savedSettings: AISettings?
   @State private var hasKey = false
   @State private var message: String?
-  @State private var test: Task<Void, Never>?
-  @State private var testID: UUID?
+  @State private var modelsMessage: String?
+  @State private var models: ModelList?
+  @State private var request: Task<Void, Never>?
+  @State private var running: RequestKind?
 
   @State private var choosesKey = false
   @State private var picksFile = false
   @State private var imported: AIConfigFile?
+
+  private enum RequestKind { case models, test }
+  private typealias Finish = @MainActor () -> Void
+
+  private struct ModelList: Identifiable {
+    let id = UUID()
+    let names: [String]
+  }
 
   var share: (URL) -> Void = { _ in }
   private let store = AISettingsStore()
@@ -56,36 +66,38 @@ struct AISettingsPage: View {
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
           .privacySensitive()
-        TextField("模型名", text: $model)
-          .textInputAutocapitalization(.never)
-          .autocorrectionDisabled()
         SecureField(hasKey ? "填写以更换 Key" : "Key", text: $key)
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
           .privacySensitive()
         if hasKey { Text("Key 已保存").foregroundStyle(.secondary) }
+        TextField("模型名（可点「获取模型」选择）", text: $model)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+        if running == .models {
+          progress("正在获取…")
+        } else {
+          Button("获取模型", action: fetchModels)
+            .disabled(request != nil)
+        }
+        if let modelsMessage { Text(modelsMessage).foregroundStyle(.secondary) }
       } footer: {
         Text("公网地址须使用 HTTPS。更换 API 主机并保存后，需要重新填写 Key。")
       }
 
       Section {
         Button("保存", action: save)
-          .disabled(test != nil)
+          .disabled(request != nil)
         Button("删除 Key", role: .destructive, action: deleteKey)
-          .disabled(test != nil || savedSettings == nil)
+          .disabled(request != nil || savedSettings == nil)
       }
 
       Section {
-        if test != nil {
-          HStack {
-            ProgressView()
-            Text("正在测试…")
-            Spacer()
-            Button("取消", action: cancelTest)
-          }
+        if running == .test {
+          progress("正在测试…")
         } else {
           Button("测试连接", action: testConnection)
-            .disabled(!hasKey || hasUnsavedChanges)
+            .disabled(request != nil || !hasKey || hasUnsavedChanges)
         }
         if let message { Text(message).foregroundStyle(.secondary) }
       } footer: {
@@ -95,7 +107,7 @@ struct AISettingsPage: View {
 
       Section {
         Button("分享配置给别人") { choosesKey = true }
-          .disabled(savedSettings == nil || hasUnsavedChanges || test != nil)
+          .disabled(savedSettings == nil || hasUnsavedChanges || request != nil)
           .confirmationDialog("分享 AI 配置", isPresented: $choosesKey, titleVisibility: .visible) {
             if hasKey { Button("包含 Key") { shareConfig(includeKey: true) } }
             Button("不含 Key") { shareConfig(includeKey: false) }
@@ -106,7 +118,7 @@ struct AISettingsPage: View {
               : "只分享 API 地址和模型名，对方导入后填写自己的 Key。")
           }
         Button("导入别人的配置") { picksFile = true }
-          .disabled(test != nil)
+          .disabled(request != nil)
           .fileImporter(isPresented: $picksFile, allowedContentTypes: [.json], onCompletion: readConfig)
           .alert("导入这个 AI 配置？", isPresented: confirmsImport, presenting: imported) { file in
             Button("导入") { importConfig(file) }
@@ -119,16 +131,33 @@ struct AISettingsPage: View {
       }
     }
     .listStyle(.insetGrouped)
-    .onAppear { refresh(fillFields: true) }
+    .sheet(item: $models) { list in
+      AIModelPicker(names: list.names, current: model) { name in
+        model = name
+        modelsMessage = "已选择，点「保存」后生效。"
+      }
+    }
+    // Keep what the user typed if the page appears again before it is saved.
+    .onAppear { refresh(fillFields: address.isEmpty && model.isEmpty) }
     .onDisappear {
-      cancelTest()
+      guard models == nil else { return }
+      cancelRequest()
       key = ""
     }
     .onChange(of: scenePhase) { phase in
       if phase == .background {
-        cancelTest()
+        cancelRequest()
         key = ""
       }
+    }
+  }
+
+  private func progress(_ title: String) -> some View {
+    HStack {
+      ProgressView()
+      Text(title)
+      Spacer()
+      Button("取消", action: cancelRequest)
     }
   }
 
@@ -155,6 +184,7 @@ struct AISettingsPage: View {
     do {
       let changedHost = try store.save(AISettings(address: address, model: model), key: key)
       key = ""
+      modelsMessage = nil
       message = changedHost ? "API 主机已更换。请填写新 Key 并再次保存。" : "已保存"
       refresh(fillFields: true)
     } catch {
@@ -223,32 +253,99 @@ struct AISettingsPage: View {
   }
 
   private func testConnection() {
-    guard test == nil, hasKey, !hasUnsavedChanges else { return }
-    let id = UUID()
-    testID = id
-    message = nil
-    test = Task { @MainActor in
-      do {
-        _ = try await AIClient.shared.perform(.polish, text: AIClient.connectionTestText)
-        guard !Task.isCancelled, testID == id else { return }
-        message = "连接成功"
-      } catch {
-        guard !Task.isCancelled, testID == id else { return }
-        show(error)
-      }
-      testID = nil
-      test = nil
+    guard hasKey, !hasUnsavedChanges else { return }
+    start(.test) {
+      _ = try await AIClient.shared.perform(.polish, text: AIClient.connectionTestText)
+      return { message = "连接成功" }
     }
   }
 
-  private func cancelTest() {
-    if test != nil { message = "已取消测试" }
-    testID = nil
-    test?.cancel()
-    test = nil
+  private func fetchModels() {
+    start(.models) {
+      let names = try await AIClient.shared.models(address: address, key: key)
+      return {
+        modelsMessage = "共 \(names.count) 个模型"
+        models = ModelList(names: names)
+      }
+    }
+  }
+
+  /// Runs one request at a time. The work returns what to do with its result, unless it was cancelled.
+  private func start(_ kind: RequestKind, _ work: @escaping @MainActor () async throws -> Finish) {
+    guard request == nil else { return }
+    message = nil
+    modelsMessage = nil
+    running = kind
+    request = Task { @MainActor in
+      do {
+        let finish = try await work()
+        guard !Task.isCancelled else { return }
+        finish()
+      } catch {
+        guard !Task.isCancelled else { return }
+        if kind == .models { modelsMessage = text(for: error) } else { show(error) }
+      }
+      running = nil
+      request = nil
+    }
+  }
+
+  private func cancelRequest() {
+    if running == .test { message = "已取消测试" }
+    if running == .models { modelsMessage = "已取消获取" }
+    request?.cancel()
+    request = nil
+    running = nil
   }
 
   private func show(_ error: any Error) {
-    message = (error as? AIError)?.message ?? AIError.settingsUnavailable.message
+    message = text(for: error)
+  }
+
+  private func text(for error: any Error) -> String {
+    (error as? AIError)?.message ?? AIError.settingsUnavailable.message
+  }
+}
+
+private struct AIModelPicker: View {
+  let names: [String]
+  let current: String
+  let choose: (String) -> Void
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var search = ""
+
+  private var shown: [String] {
+    let text = search.trimmingCharacters(in: .whitespaces)
+    return text.isEmpty ? names : names.filter { $0.localizedCaseInsensitiveContains(text) }
+  }
+
+  var body: some View {
+    NavigationView {
+      List(shown, id: \.self) { name in
+        Button {
+          choose(name)
+          dismiss()
+        } label: {
+          HStack {
+            Text(name).foregroundColor(.primary)
+            Spacer()
+            if name == current { Image(systemName: "checkmark") }
+          }
+        }
+        .accessibilityAddTraits(name == current ? .isSelected : [])
+      }
+      .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索模型")
+      .textInputAutocapitalization(.never)
+      .autocorrectionDisabled()
+      .navigationTitle("选择模型")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("取消") { dismiss() }
+        }
+      }
+    }
+    .navigationViewStyle(.stack)
   }
 }

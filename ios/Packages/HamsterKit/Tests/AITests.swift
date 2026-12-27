@@ -69,6 +69,22 @@ final class AITests: XCTestCase {
     }
   }
 
+  func testModelListDropsDuplicatesAndUnusableNames() throws {
+    func models(_ json: String, status: Int = 200) throws -> [String] {
+      try AIWire.models(status: status, data: Data(json.utf8))
+    }
+    let long = String(repeating: "x", count: 201)
+    XCTAssertEqual(try models(#"{"object":"list","data":[{"id":"b","owned_by":"x"},{"id":" A/1 "},{"id":"b"},"# +
+      #"{"id":" "},{"id":"a\nb"},{"id":""# + long + #""}]}"#), ["A/1", "b"])
+    XCTAssertThrowsError(try models(#"{"data":[]}"#)) { XCTAssertEqual($0 as? AIError, .modelsUnavailable) }
+    for invalid in ["", "<html>", "[]", "{}", #"{"data":[{"name":"a"}]}"#] {
+      XCTAssertThrowsError(try models(invalid)) { XCTAssertEqual($0 as? AIError, .invalidResponse) }
+    }
+    XCTAssertThrowsError(try models("", status: 401)) { XCTAssertEqual($0 as? AIError, .invalidKey) }
+    XCTAssertEqual(try AIEndpoint("https://example.invalid/v1/chat/completions").modelsURL.absoluteString,
+                   "https://example.invalid/v1/models")
+  }
+
   func testRedirectDelegateRefusesOtherHostsAndDowngrades() throws {
     let delegate = AIRejectRedirects()
     let session = URLSession(configuration: .ephemeral)
@@ -223,6 +239,46 @@ final class AITests: XCTestCase {
   }
 
   @MainActor
+  func testModelsUseEnteredSettingsAndSendASavedKeyOnlyToItsOwnHost() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = AISettingsStore(directory: directory, keychain: FakeAIKeychain())
+    let transport = FakeAITransport(reply: #"{"data":[{"id":"b"},{"id":"A"}]}"#)
+    let client = AIClient(store: store, transport: transport)
+
+    func assertFails(_ address: String, _ key: String, _ expected: AIError, line: UInt = #line) async {
+      do {
+        _ = try await client.models(address: address, key: key)
+        XCTFail("Expected \(expected)", line: line)
+      } catch { XCTAssertEqual(error as? AIError, expected, line: line) }
+    }
+
+    await assertFails("https://one.invalid/v1", "", .keyMissing)
+    await assertFails("", "secret", .invalidAddress)
+    await assertFails("https://one.invalid/v1", "secret 中文", .invalidKey)
+    let entered = try await client.models(address: " https://one.invalid/v1/ ", key: " draft ")
+    XCTAssertEqual(entered, ["A", "b"])
+    XCTAssertNil(try store.status().settings)
+
+    try store.save(.init(address: "https://one.invalid/v1", model: "model"), key: "saved")
+    let saved = try await client.models(address: "https://one.invalid/v2", key: "")
+    XCTAssertEqual(saved, ["A", "b"])
+    await assertFails("https://two.invalid/v1", "", .keyMissing)
+
+    let requests = await transport.requests
+    XCTAssertEqual(requests.map { $0.url?.absoluteString },
+                   ["https://one.invalid/v1/models", "https://one.invalid/v2/models"])
+    XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "Authorization") }, ["Bearer draft", "Bearer saved"])
+    XCTAssertTrue(requests.allSatisfy { $0.httpMethod == "GET" && $0.httpBody == nil })
+
+    let page = AIClient(store: store, transport: FakeAITransport(reply: "<html>"))
+    do {
+      _ = try await page.models(address: "https://one.invalid", key: "")
+      XCTFail("Expected no model list")
+    } catch { XCTAssertEqual(error as? AIError, .modelsUnavailable) }
+  }
+
+  @MainActor
   func testCancellationAndSameClientSingleRequest() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -285,9 +341,12 @@ private actor FakeAITransport: AITransport {
   private var waiter: CheckedContinuation<Void, Never>?
   private let error: URLError?
   private let suspendFirstRequest: Bool
+  private let reply: String
 
-  init(error: URLError? = nil, suspendFirstRequest: Bool = false) {
+  init(error: URLError? = nil, suspendFirstRequest: Bool = false,
+       reply: String = #"{"choices":[{"message":{"content":"result"},"finish_reason":"stop"}]}"#) {
     self.error = error
+    self.reply = reply
     self.suspendFirstRequest = suspendFirstRequest
   }
 
@@ -302,6 +361,6 @@ private actor FakeAITransport: AITransport {
     waiter = nil
     if suspendFirstRequest && requests.count == 1 { try await Task.sleep(nanoseconds: 5_000_000_000) }
     if let error { throw error }
-    return (200, Data(#"{"choices":[{"message":{"content":"result"},"finish_reason":"stop"}]}"#.utf8))
+    return (200, Data(reply.utf8))
   }
 }

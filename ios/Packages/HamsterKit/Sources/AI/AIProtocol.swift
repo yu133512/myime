@@ -23,6 +23,7 @@ public enum AIError: Error, Equatable, Sendable {
   case notConfigured, invalidAddress, invalidKey, notFound, requestRejected, rateLimited, server
   case timeout, offline, connection, invalidResponse, emptyResult, truncated
   case inputTooLong, responseTooLarge, redirect, busy, settingsUnavailable, invalidConfig
+  case keyMissing, modelsUnavailable
   case keychain(Int32)
 
   public var message: String {
@@ -46,6 +47,8 @@ public enum AIError: Error, Equatable, Sendable {
     case .busy: return "已有 AI 请求正在进行，请等待完成或取消。"
     case .settingsUnavailable: return "AI 设置无法读取或保存，请在 App 中检查后重试。"
     case .invalidConfig: return "无法识别这个文件。请选择 MyIME 导出的 AI 配置文件，并确认双方都是最新版本。"
+    case .keyMissing: return "请先填写 API Key，再获取模型。"
+    case .modelsUnavailable: return "没有获取到模型列表。请检查 API 地址，一般以 /v1 结尾。服务商不提供列表时，请手动填写模型名。"
     case .keychain(let status): return "无法访问 AI 钥匙串（错误码 \(status)）。"
     }
   }
@@ -78,6 +81,7 @@ public enum AIError: Error, Equatable, Sendable {
 struct AIEndpoint {
   let base: URL
   let url: URL
+  let modelsURL: URL
   let host: String
 
   init(_ address: String) throws {
@@ -106,9 +110,12 @@ struct AIEndpoint {
     guard let base = parts.url else { throw AIError.invalidAddress }
     parts.percentEncodedPath = path + suffix
     guard let url = parts.url else { throw AIError.invalidAddress }
+    parts.percentEncodedPath = path + "/models"
+    guard let modelsURL = parts.url else { throw AIError.invalidAddress }
 
     self.base = base
     self.url = url
+    self.modelsURL = modelsURL
     self.host = host
   }
 
@@ -140,6 +147,7 @@ struct AIEndpoint {
 enum AIWire {
   static let inputLimit = 6000
   static let responseLimit = 1_048_576
+  private static let modelLimit = 200
 
   struct Request: Codable, Equatable {
     struct Message: Codable, Equatable {
@@ -162,6 +170,11 @@ enum AIWire {
       let finish_reason: String?
     }
     let choices: [Choice]
+  }
+
+  private struct Models: Decodable {
+    struct Model: Decodable { let id: String }
+    let data: [Model]
   }
 
   static func bundledJSON(_ name: String) throws -> Data {
@@ -195,6 +208,21 @@ enum AIWire {
       .init(role: "user", content: start + "\n" + text + "\n" + end),
     ])
     return try JSONEncoder().encode(request)
+  }
+
+  /// The model names from the service, which are shown to the user and saved, so odd ones are dropped.
+  static func models(status: Int, data: Data) throws -> [String] {
+    try AIError.checkHTTP(status)
+    guard data.count <= responseLimit else { throw AIError.responseTooLarge }
+    guard let response = try? JSONDecoder().decode(Models.self, from: data) else { throw AIError.invalidResponse }
+    let names = response.data.map { $0.id.trimmingCharacters(in: .whitespacesAndNewlines) }.filter(isModelName)
+    guard !names.isEmpty else { throw AIError.modelsUnavailable }
+    return Set(names).sorted { ($0.lowercased(), $0) < ($1.lowercased(), $1) }
+  }
+
+  static func isModelName(_ name: String) -> Bool {
+    !name.isEmpty && name.utf16.count <= modelLimit
+      && !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
   }
 
   static func result(action: AIAction, status: Int, data: Data) throws -> [String] {

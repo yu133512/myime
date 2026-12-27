@@ -68,19 +68,41 @@ public final class AIClient {
     defer { isRunning = false }
 
     let credentials = try store.credentials()
-    var request = URLRequest(url: credentials.endpoint.url, cachePolicy: .reloadIgnoringLocalCacheData,
-                             timeoutInterval: 45)
-    request.httpMethod = "POST"
+    let body = try AIWire.body(model: credentials.model, action: action, text: text)
+    let response = try await send(to: credentials.endpoint.url, key: credentials.key, body: body)
+    return try AIWire.result(action: action, status: response.status, data: response.data)
+  }
+
+  /// Lists the models for settings that may not be saved yet. Sends the key and no text.
+  public func models(address: String, key: String) async throws -> [String] {
+    try Task.checkCancellation()
+    guard !isRunning else { throw AIError.busy }
+    isRunning = true
+    defer { isRunning = false }
+
+    let credentials = try store.enteredCredentials(address: address, key: key)
+    do {
+      let response = try await send(to: credentials.endpoint.modelsURL, key: credentials.key, body: nil)
+      return try AIWire.models(status: response.status, data: response.data)
+    } catch AIError.notFound, AIError.requestRejected, AIError.invalidResponse {
+      throw AIError.modelsUnavailable
+    }
+  }
+
+  /// Posts the body, or gets the URL when there is none.
+  private func send(to url: URL, key: String, body: Data?) async throws -> (status: Int, data: Data) {
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
+    request.httpMethod = body == nil ? "GET" : "POST"
     request.httpShouldHandleCookies = false
-    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.setValue("Bearer " + credentials.key, forHTTPHeaderField: "Authorization")
-    request.httpBody = try AIWire.body(model: credentials.model, action: action, text: text)
+    if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+    request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+    request.httpBody = body
 
     do {
       try Task.checkCancellation()
       let response = try await transport.send(request)
       try Task.checkCancellation()
-      return try AIWire.result(action: action, status: response.status, data: response.data)
+      return response
     } catch {
       if Task.isCancelled || error is CancellationError { throw CancellationError() }
       if let error = error as? URLError {

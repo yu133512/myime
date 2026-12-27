@@ -161,6 +161,20 @@ public struct AISettingsStore {
     return (endpoint, settings.model, key)
   }
 
+  /// For fields that are not saved yet. The saved key only stands in for an empty one on its own host.
+  func enteredCredentials(address: String, key: String) throws -> (endpoint: AIEndpoint, key: String) {
+    let endpoint = try AIEndpoint(address)
+    var usedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    if usedKey.isEmpty {
+      guard let settings = try load(), try AIEndpoint(settings.address).host == endpoint.host,
+            let savedKey = try keychain.read(host: endpoint.host)
+      else { throw AIError.keyMissing }
+      usedKey = savedKey
+    }
+    try Self.validateKey(usedKey)
+    return (endpoint, usedKey)
+  }
+
   static func validateKey(_ key: String) throws {
     guard key.utf8.allSatisfy({ (33...126).contains($0) }) else { throw AIError.invalidKey }
   }
