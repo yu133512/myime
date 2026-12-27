@@ -99,8 +99,11 @@ public final class AssociationSession {
       }
       common += table.next(word)
     }
+    var ranked = usual
+    ranked += common.prefix(3)
+    ranked += once
+    ranked += common.dropFirst(3)
     var seen = Set<String>()
-    let ranked = usual + common.prefix(3) + once + common.dropFirst(3)
     return Array(ranked.filter { seen.insert($0).inserted }.prefix(Self.suggestionLimit))
   }
 
