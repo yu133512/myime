@@ -23,7 +23,7 @@ internal class AIPanel(
     private var state = AIState()
 
     private val back = button("返回") { session.close() }
-    private val tabs = AIAction.entries.associateWith { action -> button(action.title) { session.select(action) } }
+    private val tabs = AIAction.buttons.associateWith { action -> button(action.title) { session.select(action) } }
     private val caption = TextView(context).apply {
         textSize = 13f
         maxLines = 2

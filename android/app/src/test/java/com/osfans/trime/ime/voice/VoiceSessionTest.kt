@@ -133,6 +133,69 @@ class VoiceSessionTest : FunSpec({
         fixture.capture.finished shouldBe true
     }
 
+    test("AI cleanup shows the spoken text, then replaces it once") {
+        val fixture = Fixture()
+        val ticket = fixture.listen()
+        fixture.session.allowRefinement(ticket)
+        fixture.session.state.sendsText shouldBe true
+        fixture.session.partial(ticket, "你号", 0f)
+        fixture.session.finish(send = true)
+        fixture.session.complete(ticket, "你号")
+        fixture.session.state.phase shouldBe VoiceSession.Phase.Refining
+        fixture.refined shouldBe listOf("你号")
+        fixture.events shouldBe emptyList()
+        fixture.session.complete(ticket, "迟到")
+        fixture.answer("你好。")
+        fixture.answer("迟到")
+        fixture.events shouldBe listOf("commit:你好。", "enter")
+        fixture.session.state shouldBe VoiceSession.State()
+    }
+
+    test("the spoken text is kept when the AI cleanup fails or is skipped") {
+        val failed = Fixture().apply { refine("你号") }
+        failed.answer(null)
+        failed.inserted shouldBe listOf("你号")
+
+        val skipped = Fixture().apply { refine("你号", send = true) }
+        skipped.session.keepSpokenText()
+        skipped.stopped shouldBe true
+        skipped.answer("你好")
+        skipped.events shouldBe listOf("commit:你号", "enter")
+    }
+
+    test("leaving during the AI cleanup keeps the text without sending it, cancelling drops it") {
+        val left = Fixture().apply { refine("你号", send = true) }
+        left.session.leave()
+        left.stopped shouldBe true
+        left.events shouldBe listOf("commit:你号")
+
+        val cancelled = Fixture().apply { refine("你号") }
+        cancelled.session.cancel()
+        cancelled.stopped shouldBe true
+        cancelled.answer("你好")
+        cancelled.inserted shouldBe emptyList()
+        cancelled.composed.last() shouldBe ""
+
+        val moved = Fixture().apply { refine("你号") }
+        moved.current = false
+        moved.answer("你好")
+        moved.inserted shouldBe emptyList()
+        moved.session.active shouldBe false
+    }
+
+    test("nothing goes to the AI service unless it was allowed for this recording") {
+        val fixture = Fixture()
+        fixture.session.allowRefinement(fixture.listen())
+        fixture.session.leave()
+        fixture.inserted shouldBe emptyList()
+        val ticket = fixture.listen()
+        fixture.session.state.sendsText shouldBe false
+        fixture.session.finish()
+        fixture.session.complete(ticket, "你好")
+        fixture.refined shouldBe emptyList()
+        fixture.inserted shouldBe listOf("你好")
+    }
+
     test("space swipe and tap retain normal handling") {
         val gesture = SpaceVoiceGesture(8)
         var starts = 0
@@ -175,13 +238,28 @@ private class Fixture {
     var inline = true
     var acceptInsert = true
     var capture = FakeCapture()
+    val refined = mutableListOf<String>()
+    var stopped = false
+    var answer: (String?) -> Unit = {}
 
     val session = VoiceSession(
         scheduleLimit = { deadline = now + VoiceSession.LIMIT_MS },
         cancelLimit = { deadline = null },
         now = { now },
         render = {},
+        refine = refine@{ text, done ->
+            refined += text
+            answer = done
+            return@refine { stopped = true }
+        },
     )
+
+    fun refine(text: String, send: Boolean = false) {
+        val ticket = listen()
+        session.allowRefinement(ticket)
+        session.finish(send)
+        session.complete(ticket, text)
+    }
 
     fun begin(hold: Boolean = false): Long {
         val ticket = session.begin(

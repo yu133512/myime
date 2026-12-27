@@ -16,6 +16,13 @@ enum class AIAction(val title: String, internal val key: String) {
     Correct("纠错", "correct"),
     Translate("翻译", "translate"),
     Reply("回复", "reply"),
+    Dictation("语音整理", "dictation"),
+    ;
+
+    companion object {
+        /** The actions offered as buttons. Dictation only runs after voice input. */
+        val buttons = listOf(Polish, Correct, Translate, Reply)
+    }
 }
 
 enum class AIError(val message: String) {
@@ -39,6 +46,7 @@ enum class AIError(val message: String) {
     SettingsUnavailable("AI 设置无法读取或保存，请在 App 中检查后重试。"),
     KeyUnreadable("已保存的 Key 无法解密，请在 App 中重新填写。"),
     KeyNotSaved("无法安全保存 Key，未写入任何内容，请重试。"),
+    InvalidConfig("无法识别这个文件。请选择 MyIME 导出的 AI 配置文件，并确认双方都是最新版本。"),
     Unsupported("AI 助手需要 Android 6.0 或更高版本。"),
 }
 

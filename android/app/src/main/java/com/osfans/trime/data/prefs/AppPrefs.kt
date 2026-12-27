@@ -86,9 +86,13 @@ class AppPrefs(
     ) : PreferenceDelegateOwner(shared) {
         companion object {
             const val PID = "general__pid"
+            const val VOICE_AI_REFINEMENT = "voice_ai_refinement"
         }
 
         val pid = int(PID, 0)
+
+        /** Shown in the AI settings. */
+        val voiceAIRefinement = bool(VOICE_AI_REFINEMENT, true)
     }
 
     class General(

@@ -18,9 +18,11 @@ internal class VoicePanel(
     context: Context,
     private val scope: ThemeScope,
     cancel: () -> Unit,
+    leave: () -> Unit,
     delete: () -> Unit,
     finish: () -> Unit,
     send: () -> Unit,
+    keepSpokenText: () -> Unit,
     private val retry: (VoiceSession.Retry) -> Unit,
 ) : LinearLayout(context) {
     private fun textView(size: Float) = TextView(context).apply {
@@ -35,7 +37,7 @@ internal class VoicePanel(
     }
 
     private val close = action("取消", 14f, cancel)
-    private val keyboard = action("返回键盘", 14f, cancel)
+    private val keyboard = action("返回键盘", 14f, leave)
     private val status = textView(16f).apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }
     private val waveform = Waveform(context)
     private var transcript = ""
@@ -45,11 +47,12 @@ internal class VoicePanel(
         setPadding(context.dp(8), 0, context.dp(8), 0)
     }
     private val backspace = action("⌫", 22f, delete).apply { contentDescription = "退格" }
-    private val done = action("说完了", 19f, finish)
+    private var refining = false
+    private val done = action("说完了", 19f) { if (refining) keepSpokenText() else finish() }
     private val sendButton = action("发送", 15f, send)
     private var retryMode = VoiceSession.Retry.Speak
     private val tryAgain = action("重说", 17f) { retry(retryMode) }
-    private val privacy = textView(12f).apply { text = "只在本机识别，不上传" }
+    private val privacy = textView(12f)
 
     init {
         orientation = VERTICAL
@@ -102,11 +105,13 @@ internal class VoicePanel(
     fun render(state: VoiceSession.State) {
         val listening = state.phase == VoiceSession.Phase.Listening
         val failed = state.phase == VoiceSession.Phase.Failed
+        refining = state.phase == VoiceSession.Phase.Refining
         val title = when (state.phase) {
             VoiceSession.Phase.Keyboard -> ""
             VoiceSession.Phase.Preparing -> "正在准备语音"
             VoiceSession.Phase.Listening -> "正在听"
             VoiceSession.Phase.Finishing -> "正在识别收尾"
+            VoiceSession.Phase.Refining -> "AI 整理中…"
             VoiceSession.Phase.Failed -> "语音输入"
         }
         if (status.text != title) status.text = title
@@ -118,7 +123,10 @@ internal class VoicePanel(
             showPreview()
         }
         (done.parent as View).visibility = if (failed) GONE else VISIBLE
-        for (view in listOf(backspace, done, sendButton)) view.isEnabled = listening
+        for (view in listOf(backspace, sendButton)) view.isEnabled = listening
+        done.isEnabled = listening || refining
+        done.text = if (refining) "用原文" else "说完了"
+        privacy.text = if (state.sendsText) "录音只在本机识别，文字会发给 AI 整理" else "只在本机识别，不上传"
         tryAgain.visibility = if (failed) VISIBLE else GONE
         retryMode = state.retry
         tryAgain.text = when (retryMode) {

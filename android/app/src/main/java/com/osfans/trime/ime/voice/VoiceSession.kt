@@ -6,8 +6,10 @@ internal class VoiceSession(
     private val cancelLimit: () -> Unit,
     private val now: () -> Long,
     private val render: (State) -> Unit,
+    /** Starts cleaning up the text, reports the result or null once, and returns how to stop it. */
+    private val refine: (String, (String?) -> Unit) -> () -> Unit = { _, done -> done(null); {} },
 ) {
-    enum class Phase { Keyboard, Preparing, Listening, Finishing, Failed }
+    enum class Phase { Keyboard, Preparing, Listening, Finishing, Refining, Failed }
     enum class Retry { Speak, Permission, Settings }
     data class State(
         val phase: Phase = Phase.Keyboard,
@@ -15,6 +17,8 @@ internal class VoiceSession(
         val preview: String = "",
         val level: Float = 0f,
         val retry: Retry = Retry.Speak,
+        /** The recognized text will be sent to the AI service set up by the user. */
+        val sendsText: Boolean = false,
     )
 
     interface Capture {
@@ -32,6 +36,8 @@ internal class VoiceSession(
     private var send = false
     private val erased = mutableSetOf<Int>()
     private var previousResult = ""
+    private var refining: String? = null
+    private var stopRefining: (() -> Unit)? = null
 
     val active get() = editor != null
 
@@ -54,10 +60,15 @@ internal class VoiceSession(
         if (owns(ticket)) capture = running else running.cancel()
     }
 
+    /** Has the text of this recording cleaned up before it is inserted. */
+    fun allowRefinement(ticket: Long) {
+        if (owns(ticket) && !state.sendsText) show(state.copy(sendsText = true))
+    }
+
     fun listening(ticket: Long) {
         if (!owns(ticket) || state.phase != Phase.Preparing) return
         listeningSince = now()
-        show(State(Phase.Listening))
+        show(state.copy(phase = Phase.Listening))
         scheduleLimit(ticket)
     }
 
@@ -122,19 +133,46 @@ internal class VoiceSession(
     }
 
     fun complete(ticket: Long, text: String) {
-        if (!owns(ticket)) return
+        if (!owns(ticket) || refining != null) return
         val target = editor ?: return
         val edited = edit(text.trim())
         if (!target.valid()) {
             cancel()
         } else if (edited.isEmpty()) {
             fail("没有听到可识别的语音，请重说")
-        } else if (target.commit(edited, send)) {
-            reset(State())
+        } else if (state.sendsText) {
+            refine(ticket, target, edited)
         } else {
-            fail("当前输入框无法插入语音文字")
+            insert(target, edited, send)
         }
     }
+
+    private fun insert(target: VoiceEditor, text: String, send: Boolean) {
+        if (target.commit(text, send)) reset(State()) else fail("当前输入框无法插入语音文字")
+    }
+
+    private fun refine(ticket: Long, target: VoiceEditor, text: String) {
+        refining = text
+        val inline = target.present(text)
+        show(state.copy(phase = Phase.Refining, preview = if (inline) "" else text, level = 0f))
+        val stop = refine(text) { result ->
+            if (!owns(ticket) || refining == null) return@refine
+            if (target.valid()) insert(target, result ?: text, send) else cancel()
+        }
+        if (owns(ticket)) stopRefining = stop
+    }
+
+    /** Inserts the spoken text without waiting for the AI service. */
+    fun keepSpokenText() = keepSpokenText(send)
+
+    private fun keepSpokenText(send: Boolean) {
+        val text = refining ?: return
+        val target = editor ?: return
+        if (target.valid()) insert(target, text, send) else cancel()
+    }
+
+    /** For when the text field or the keyboard goes away. Finished speech is kept, but never sent. */
+    fun leave() = if (refining == null) cancel() else keepSpokenText(send = false)
 
     fun error(ticket: Long, message: String) {
         if (owns(ticket)) fail(message)
@@ -148,6 +186,7 @@ internal class VoiceSession(
         serial++
         cancelLimit()
         val running = capture
+        val stop = stopRefining
         val target = editor
         editor = null
         capture = null
@@ -155,7 +194,10 @@ internal class VoiceSession(
         send = false
         erased.clear()
         previousResult = ""
+        refining = null
+        stopRefining = null
         running?.cancel()
+        stop?.invoke()
         target?.cancel()
         if (state != next) show(next)
     }

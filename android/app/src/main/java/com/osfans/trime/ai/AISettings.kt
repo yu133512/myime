@@ -90,6 +90,21 @@ internal class AISettingsStore(private val directory: File, private val master: 
         if (keyFile.exists() && !keyFile.delete()) fail(AIError.SettingsUnavailable)
     }
 
+    /** For sharing the saved settings with another person. */
+    @Synchronized
+    fun export(includeKey: Boolean): AIConfigFile {
+        val credentials = if (includeKey) credentials() else null
+        return AIConfigFile.of(load() ?: fail(AIError.NotConfigured), credentials?.key)
+    }
+
+    /** Replaces the saved settings. Returns true when a key is still missing. */
+    @Synchronized
+    fun import(file: AIConfigFile): Boolean {
+        val key = file.key.orEmpty()
+        if (save(file.settings, key) && key.isNotEmpty()) save(file.settings, key)
+        return !status().hasKey
+    }
+
     @Synchronized
     fun credentials(): AICredentials {
         if (master == null) fail(AIError.Unsupported)
@@ -98,10 +113,6 @@ internal class AISettingsStore(private val directory: File, private val master: 
         val key = readKey(endpoint.host) ?: fail(AIError.NotConfigured)
         validateKey(key)
         return AICredentials(endpoint, settings.model, key)
-    }
-
-    private fun validateKey(key: String) {
-        if (!key.all { it.code in 33..126 }) fail(AIError.InvalidKey)
     }
 
     private fun load(): AISettings? = try {
@@ -171,6 +182,10 @@ internal class AISettingsStore(private val directory: File, private val master: 
     }
 
     companion object {
+        fun validateKey(key: String) {
+            if (!key.all { it.code in 33..126 }) fail(AIError.InvalidKey)
+        }
+
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
         /** The system keystore offers AES from Android 6.0 on. */

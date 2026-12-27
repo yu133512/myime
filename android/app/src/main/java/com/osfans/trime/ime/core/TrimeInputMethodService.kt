@@ -62,6 +62,7 @@ import com.osfans.trime.ime.composition.CandidatesView
 import com.osfans.trime.ime.keyboard.InputFeedbackManager
 import com.osfans.trime.ai.AIAction
 import com.osfans.trime.ai.AIClient
+import com.osfans.trime.ai.VoiceRefinement
 import com.osfans.trime.ime.ai.AIEditor
 import com.osfans.trime.ime.ai.AIField
 import com.osfans.trime.ime.ai.AISession
@@ -79,6 +80,7 @@ import com.osfans.trime.util.findSectionFrom
 import com.osfans.trime.util.forceShowSelf
 import com.osfans.trime.util.monitorCursorAnchor
 import com.osfans.trime.util.styledFloat
+import com.osfans.trime.util.toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -127,6 +129,14 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             }
             inputView?.renderVoice(state)
         },
+        refine = refine@{ text, done ->
+            val job = lifecycleScope.launch {
+                val refined = VoiceRefinement.refine(text)
+                if (refined == null) toast("AI 整理未完成，已保留原文")
+                done(refined)
+            }
+            return@refine { job.cancel() }
+        },
     )
 
     private fun voiceTimeout(ticket: Long) {
@@ -163,6 +173,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             allowComposing = !hasEditorSelection,
         )
         val ticket = voice.begin(target, hold)
+        // Text for a field that asks for privacy is never sent on its own.
+        val private = currentInputEditorInfo.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        if (!private) {
+            lifecycleScope.launch { if (VoiceRefinement.isAvailable()) voice.allowRefinement(ticket) }
+        }
         postRimeJob {
             val ready = withContext(Dispatchers.Main) {
                 (voice.owns(ticket) && target.valid()).also { if (it) voiceOwnsComposition = true }
@@ -252,11 +267,14 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
 
     internal fun releaseVoiceHold() = voice.releaseHold()
 
-    internal fun cancelVoice() {
-        voice.cancel()
-    }
+    /** Keeps speech that is only waiting for the AI service. */
+    internal fun cancelVoice() = voice.leave()
+
+    internal fun discardVoice() = voice.cancel()
 
     internal fun finishVoice(send: Boolean = false) = voice.finish(send)
+
+    internal fun keepSpokenText() = voice.keepSpokenText()
 
     internal fun deleteVoiceCharacter() = voice.delete()
 

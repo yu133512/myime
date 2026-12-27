@@ -110,6 +110,26 @@ class AISettingsStoreTest : FunSpec({
         store.credentials().key shouldBe KEY
     }
 
+    test("shares the settings, with the key only on request") {
+        errorOf { store.export(includeKey = false) } shouldBe AIError.NotConfigured
+        store.save(settings, "")
+        errorOf { store.export(includeKey = true) } shouldBe AIError.NotConfigured
+        store.save(settings, KEY)
+        (KEY in store.export(includeKey = false).encode().decodeToString()) shouldBe false
+        AIConfigFile.decode(store.export(includeKey = true).encode()).key shouldBe KEY
+    }
+
+    test("importing replaces the settings and never keeps the key of another host") {
+        store.save(settings, KEY)
+        val other = AISettings("https://other.example.com/v1", "model-b")
+        store.import(AIConfigFile.of(other, "sk-other")) shouldBe false
+        store.credentials().run { listOf(endpoint.base, model, key) } shouldBe listOf(other.address, "model-b", "sk-other")
+        store.import(AIConfigFile.of(other.copy(model = "model-c"), null)) shouldBe false
+        store.credentials().run { model to key } shouldBe ("model-c" to "sk-other")
+        store.import(AIConfigFile.of(settings, null)) shouldBe true
+        store.status().run { this.settings to hasKey } shouldBe (settings to false)
+    }
+
     test("damaged settings are reported and the key can be deleted") {
         store.save(settings, KEY)
         store.deleteKey()

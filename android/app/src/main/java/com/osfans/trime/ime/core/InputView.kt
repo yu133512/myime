@@ -171,8 +171,8 @@ class InputView(
     val keyboardView: View
 
     private val voicePanel = VoicePanel(
-        service, scope, service::cancelVoice, service::deleteVoiceCharacter,
-        { service.finishVoice() }, { service.finishVoice(send = true) }, service::retryVoice,
+        service, scope, service::discardVoice, service::cancelVoice, service::deleteVoiceCharacter,
+        { service.finishVoice() }, { service.finishVoice(send = true) }, service::keepSpokenText, service::retryVoice,
     ).apply { visibility = View.GONE }
 
     private val aiPanel = AIPanel(service, scope, service.ai, service::openAISettings).apply { visibility = View.GONE }
