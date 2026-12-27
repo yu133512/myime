@@ -80,7 +80,7 @@ interface RimeApi {
 
     suspend fun commitComposition(): Boolean
 
-    suspend fun takeCompositionForVoice(): String
+    suspend fun takeComposition(): String
 
     suspend fun commitLiteral(text: String)
 

@@ -64,6 +64,8 @@ object AppUtils {
 
     fun launchMainToKeyboard(context: Context) = launchMainToDest(context, NavigationRoute.VirtualKeyboard)
 
+    fun launchMainToAI(context: Context) = launchMainToDest(context, NavigationRoute.AI)
+
     fun launchLogActivity(context: Context) {
         context.startActivity<LogActivity>()
     }

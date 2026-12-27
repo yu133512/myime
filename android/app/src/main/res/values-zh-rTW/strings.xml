@@ -141,6 +141,7 @@
     <string name="ok">確定</string>
     <string name="cancel">取消</string>
     <string name="licenses_of_third_party_libraries">第三方軟體庫許可證</string>
+    <string name="ai_assistant">AI 助手</string>
     <string name="clipboard">剪貼簿</string>
     <string name="collection">收藏夾</string>
     <string name="simple_key_unpin">取消置頂</string>

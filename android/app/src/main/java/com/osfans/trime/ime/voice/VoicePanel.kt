@@ -1,11 +1,8 @@
 package com.osfans.trime.ime.voice
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.text.Layout
 import android.text.StaticLayout
 import android.view.Gravity
@@ -13,18 +10,9 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.osfans.trime.data.theme.ThemeScope
+import com.osfans.trime.ime.core.panelButtonBackground
+import com.osfans.trime.ime.core.panelColor
 import splitties.dimensions.dp
-
-internal fun ThemeScope.voiceColor(role: String, fallback: String): Int {
-    val key = "wanxiang_$role"
-    return color(if (activeColorScheme?.containsKey(key) == true) key else fallback)
-}
-
-internal fun voiceButtonBackground(color: Int, radius: Float) =
-    RippleDrawable(ColorStateList.valueOf(0x40808080), GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = radius
-    }, null)
 
 internal class VoicePanel(
     context: Context,
@@ -97,17 +85,17 @@ internal class VoicePanel(
     }
 
     fun refreshColors() {
-        setBackgroundColor(scope.voiceColor("board", "keyboard_back_color"))
-        val foreground = scope.voiceColor("text", "key_text_color")
+        setBackgroundColor(scope.panelColor("board", "keyboard_back_color"))
+        val foreground = scope.panelColor("text", "key_text_color")
         for (view in listOf(close, keyboard, status, preview, backspace, sendButton)) view.setTextColor(foreground)
-        privacy.setTextColor(scope.voiceColor("secondary", "key_symbol_color"))
-        waveform.tint = scope.voiceColor("enter", "on_key_back_color")
+        privacy.setTextColor(scope.panelColor("secondary", "key_symbol_color"))
+        waveform.tint = scope.panelColor("enter", "on_key_back_color")
         for (view in listOf(close, keyboard, backspace, sendButton)) {
-            view.background = voiceButtonBackground(scope.voiceColor("function", "off_key_back_color"), context.dp(9).toFloat())
+            view.background = panelButtonBackground(scope.panelColor("function", "off_key_back_color"), context.dp(9).toFloat())
         }
         for (view in listOf(done, tryAgain)) {
-            view.setTextColor(scope.voiceColor("enter_text", "on_key_text_color"))
-            view.background = voiceButtonBackground(scope.voiceColor("enter", "on_key_back_color"), context.dp(9).toFloat())
+            view.setTextColor(scope.panelColor("enter_text", "on_key_text_color"))
+            view.background = panelButtonBackground(scope.panelColor("enter", "on_key_back_color"), context.dp(9).toFloat())
         }
     }
 

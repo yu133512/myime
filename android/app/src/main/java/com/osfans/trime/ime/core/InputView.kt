@@ -15,6 +15,8 @@ import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.ImageView
 import androidx.constraintlayout.widget.ConstraintLayout
 import com.osfans.trime.ime.voice.VoicePanel
+import com.osfans.trime.ime.ai.AIPanel
+import com.osfans.trime.ime.ai.AIState
 import com.osfans.trime.ime.voice.VoiceSession
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
@@ -173,12 +175,25 @@ class InputView(
         { service.finishVoice() }, { service.finishVoice(send = true) }, service::retryVoice,
     ).apply { visibility = View.GONE }
 
-    fun updateVoiceAvailability(info: EditorInfo) = inputBar.updateVoiceAvailability(info)
+    private val aiPanel = AIPanel(service, scope, service.ai, service::openAISettings).apply { visibility = View.GONE }
+
+    fun updateAssistAvailability(info: EditorInfo) = inputBar.updateAssistAvailability(info)
 
     internal fun renderVoice(state: VoiceSession.State) {
         val visible = state.phase != VoiceSession.Phase.Keyboard
         voicePanel.render(state)
         voicePanel.visibility = if (visible) View.VISIBLE else View.GONE
+        updateCover()
+    }
+
+    internal fun renderAI(state: AIState) {
+        aiPanel.render(state)
+        aiPanel.visibility = if (state.phase == AIState.Phase.Closed) View.GONE else View.VISIBLE
+        updateCover()
+    }
+
+    private fun updateCover() {
+        val visible = voicePanel.visibility == View.VISIBLE || aiPanel.visibility == View.VISIBLE
         // Keep the space key's original touch target alive until the finger goes up.
         for (view in listOf(inputBar.view, windowManager.view, preedit.ui.root, popup.root)) {
             view.alpha = if (visible) 0f else 1f
@@ -199,6 +214,7 @@ class InputView(
         preedit.refreshColors()
         windowManager.refreshColors()
         voicePanel.refreshColors()
+        aiPanel.refreshColors()
     }
 
     init {
@@ -259,12 +275,14 @@ class InputView(
                         above(bottomPaddingSpace)
                     },
                 )
-                addView(voicePanel, ConstraintLayout.LayoutParams(0, 0).apply {
-                    startToStart = ConstraintLayout.LayoutParams.PARENT_ID
-                    endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
-                    topToTop = ConstraintLayout.LayoutParams.PARENT_ID
-                    above(bottomPaddingSpace)
-                })
+                for (panel in listOf(voicePanel, aiPanel)) {
+                    addView(panel, ConstraintLayout.LayoutParams(0, 0).apply {
+                        startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+                        endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+                        topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+                        above(bottomPaddingSpace)
+                    })
+                }
                 add(
                     bottomPaddingSpace,
                     lParams {

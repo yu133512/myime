@@ -24,6 +24,7 @@ import com.osfans.trime.core.Candidates
 import com.osfans.trime.core.RimeMessage
 import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.daemon.launchOnReady
+import com.osfans.trime.ai.AIAction
 import com.osfans.trime.data.db.ClipboardHelper
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.Theme
@@ -144,6 +145,9 @@ class InputBarDelegate(override val di: DI) :
         }.apply {
             voiceButton.setOnClickListener {
                 if (barStateMachine.currentState == QuickBarStateMachine.State.Always) service.startVoice()
+            }
+            aiButton.setOnClickListener {
+                if (barStateMachine.currentState == QuickBarStateMachine.State.Always) service.openAI(AIAction.Polish)
             }
             clipboardButton.setOnClickListener {
                 if (barStateMachine.currentState == QuickBarStateMachine.State.Always) {
@@ -295,11 +299,11 @@ class InputBarDelegate(override val di: DI) :
     }
 
     override fun onStartInput(info: EditorInfo) {
-        updateVoiceAvailability(info)
+        updateAssistAvailability(info)
         evalAlwaysUiState()
     }
 
-    fun updateVoiceAvailability(info: EditorInfo) = alwaysUi.setVoiceAvailable(service.canOfferVoice(info))
+    fun updateAssistAvailability(info: EditorInfo) = alwaysUi.setAssistAvailable(service.canOfferAssist(info))
 
     override fun onWindowAttached(window: BoardWindow) {
         if (window is BoardWindow.BarBoardWindow) {

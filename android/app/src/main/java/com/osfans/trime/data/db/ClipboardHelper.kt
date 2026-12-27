@@ -5,10 +5,12 @@
 
 package com.osfans.trime.data.db
 
+import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import android.os.PersistableBundle
 import androidx.annotation.Keep
 import androidx.room.Room
 import androidx.room.withTransaction
@@ -160,6 +162,30 @@ object ClipboardHelper :
 
     fun allBeans() = clbDao.allBeans()
 
+    /** Newest first. Empty while recording is turned off. */
+    suspend fun recentTexts(limit: Int): List<String> {
+        if (!enabledPref.getValue()) return emptyList()
+        return mutex.withLock {
+            pruneExpired()
+            clbDao.recentTexts(limit)
+        }
+    }
+
+    // Android 6 cannot mark a clip as sensitive, so our own copies are recognized by their text.
+    @Volatile
+    private var unrecordedText: String? = null
+
+    /** Copies text that must stay out of the clipboard history. */
+    fun copyUnrecorded(text: String) {
+        val clip = ClipData.newPlainText("", text)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            clip.description.extras = PersistableBundle().apply { putBoolean(ClipboardPolicy.SENSITIVE, true) }
+        } else {
+            unrecordedText = text
+        }
+        clipboardManager.setPrimaryClip(clip)
+    }
+
     suspend fun pin(id: Int) = mutex.withLock {
         clbDao.updatePinned(id, true)
         lastBean?.takeIf { it.id == id }?.let { updateLastBean(it.copy(pinned = true)) }
@@ -216,7 +242,9 @@ object ClipboardHelper :
             return
         }
         val clip = clipboardManager.primaryClip ?: return
-        if (clip.description.isSensitive()) {
+        if (clip.description.isSensitive() ||
+            (unrecordedText != null && clip.getItemAt(0).text?.toString() == unrecordedText)
+        ) {
             invalidateSuggestion()
             return
         }

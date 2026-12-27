@@ -557,6 +557,7 @@ def main():
         require(android["steps"][0]["with"]["submodules"] == "recursive", "Android needs recursive submodules")
         check_dictionary_sync(android["steps"])
         check_android_voice(android["steps"])
+        check_android_ai()
     except (ValueError, OSError, KeyError, IndexError) as error:
         print(f"STEP-1 static check failed: {error}", file=sys.stderr)
         return 1
@@ -589,9 +590,6 @@ def check_dictionary_sync(steps):
     android = ROOT / "android/app/src/main"
     ns = "{http://schemas.android.com/apk/res/android}"
     manifest = ElementTree.parse(android / "AndroidManifest.xml").getroot()
-    require(all(node.get(ns + "name") != "android.permission.INTERNET" for node in manifest
-                if node.tag.startswith("uses-permission")), "Android must have no INTERNET permission")
-    print("Android manifest has no INTERNET permission")
     app = manifest.find("application")
     require(app is not None and app.get(ns + "allowBackup") == "false", "Android backups must be disabled")
     domains = {"root", "file", "database", "sharedpref", "external", "device_root",
@@ -677,7 +675,8 @@ def check_android_voice(steps):
     require(sorted(permissions) == sorted([
         "android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.VIBRATE",
         "android.permission.POST_NOTIFICATIONS", "android.permission.RECORD_AUDIO",
-    ]), "Android manifest must add exactly RECORD_AUDIO")
+        "android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE",
+    ]), "Unexpected Android permissions")
     microphone = [entry for entry in manifest.findall("uses-feature")
                   if entry.get(prefix + "name") == "android.hardware.microphone"]
     require(len(microphone) == 1 and microphone[0].get(prefix + "required") == "false",
@@ -707,6 +706,45 @@ def check_android_voice(steps):
     if engine.is_file():
         check_voice_aar(engine, prefix)
     print("Android offline voice permissions, cache, licenses and atomic installs validated")
+
+
+def check_android_ai():
+    main = ROOT / "android/app/src/main"
+    prefix = "{http://schemas.android.com/apk/res/android}"
+    require((main / "assets/ai/prompts.json").read_bytes() == (ROOT / "shared/ai/prompts.json").read_bytes(),
+            "Android AI prompts must match shared/ai/prompts.json byte for byte")
+
+    # Typing, voice, clipboard and dictionary code must not be able to go online.
+    network = re.compile(
+        r"\bjava\.net\b|\bjavax\.net\b|\bandroid\.net\.(?!Uri\b)|\b(?:Http|Https)URLConnection\b|"
+        r"\bopenConnection\s*\(|\b(?:Server|SSL|Datagram)?Socket\s*\(|\bWebView\b|\bDownloadManager\b|"
+        r"\b(?:okhttp3|io\.ktor|retrofit2)\b")
+    sources = [path for path in (main / "java").rglob("*") if path.suffix in {".kt", ".java"}]
+    users = {path.relative_to(main / "java/com/osfans/trime").as_posix() for path in sources
+             if network.search(path.read_text(encoding="utf-8"))}
+    require(users == {"ai/AIHttp.kt", "ai/AIProtocol.kt", "ai/AIClient.kt"},
+            f"Android network code must stay in the AI client: {sorted(users)}")
+    gradle = (ROOT / "android/gradle/libs.versions.toml").read_text(encoding="utf-8")
+    require(not re.search(r"okhttp|ktor|retrofit|volley|cronet", gradle), "Android must not add a network library")
+
+    http = (main / "java/com/osfans/trime/ai/AIHttp.kt").read_text(encoding="utf-8")
+    require("instanceFollowRedirects = false" in http and "useCaches = false" in http
+            and "addresses.all(AIEndpoint::isLocal)" in http,
+            "Android AI requests must refuse redirects, caching and public plain HTTP")
+    ai = [path for path in sources if path.parent.name == "ai" or path.name == "AISettingsFragment.kt"]
+    require(len(ai) >= 8 and not any(re.search(r"\bTimber\b|\bLog\.|println|printStackTrace",
+                                             path.read_text(encoding="utf-8")) for path in ai),
+            "Android AI code must not log")
+    client = (main / "java/com/osfans/trime/ai/AIClient.kt").read_text(encoding="utf-8")
+    require("context.noBackupFilesDir" in client, "Android AI settings must stay out of backups")
+
+    app = ElementTree.parse(main / "AndroidManifest.xml").getroot().find("application")
+    require(app.get(prefix + "networkSecurityConfig") == "@xml/network_security_config",
+            "Android network security configuration missing")
+    config = ElementTree.parse(main / "res/xml/network_security_config.xml").getroot()
+    require([entry.get("src") for entry in config.iter("certificates")] == ["system"],
+            "Android must trust only system certificates")
+    print("Android AI prompts, network boundary, storage and logging validated")
 
 
 def check_voice_aar(engine, prefix):

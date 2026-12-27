@@ -1,12 +1,12 @@
-package com.osfans.trime.ime.voice
+package com.osfans.trime.ime.core
 
 import android.text.InputType
 
 /**
- * Voice text may go into any editor except raw-key and password ones.
+ * Voice and AI text may go into any editor except raw-key and password ones.
  * Some editors, including Google Contacts, set a variation without a class.
  */
-internal fun allowsVoice(type: Int): Boolean {
+internal fun allowsAssist(type: Int): Boolean {
     if (type == InputType.TYPE_NULL) return false
     val variation = type and InputType.TYPE_MASK_VARIATION
     return when (type and InputType.TYPE_MASK_CLASS) {

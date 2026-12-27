@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+Cleartext has to be allowed here because Android can only list domain names, not address ranges,
+and a self-hosted model on the local network usually has no certificate. AIHttp is the only code
+that uses the network. It sends plain HTTP to loopback and private addresses only, and checks the
+address after resolving the name.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

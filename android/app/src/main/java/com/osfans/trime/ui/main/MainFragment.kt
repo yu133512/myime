@@ -88,6 +88,11 @@ class MainFragment : PaddingPreferenceFragment() {
                     NavigationRoute.Clipboard,
                 )
                 addDestinationPreference(
+                    R.string.ai_assistant,
+                    R.drawable.ic_ai_24,
+                    NavigationRoute.AI,
+                )
+                addDestinationPreference(
                     R.string.advanced,
                     R.drawable.ic_baseline_more_horiz_24,
                     NavigationRoute.Advanced,

@@ -23,6 +23,9 @@ sealed class SwitchOptionEntry(
             WanxiangNine,
             WanxiangFull,
             Voice,
+            AIPolish,
+            AIReply,
+            AITranslate,
         }
     }
 

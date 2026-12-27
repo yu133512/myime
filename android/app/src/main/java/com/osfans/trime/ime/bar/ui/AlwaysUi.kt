@@ -15,8 +15,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.ViewAnimator
 import androidx.core.content.ContextCompat
-import com.osfans.trime.ime.voice.voiceButtonBackground
-import com.osfans.trime.ime.voice.voiceColor
+import com.osfans.trime.ime.core.panelButtonBackground
+import com.osfans.trime.ime.core.panelColor
 import splitties.dimensions.dp
 import androidx.annotation.DrawableRes
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -94,6 +94,10 @@ class AlwaysUi(
         contentDescription = "点击说话"
     }
 
+    val aiButton = ToolButton(ctx, R.drawable.ic_ai_24, scope).apply {
+        contentDescription = "AI 助手"
+    }
+
     val clipboardButton = ToolButton(ctx, R.drawable.ic_clipboard_24, scope).apply {
         contentDescription = "剪贴板"
     }
@@ -102,6 +106,7 @@ class AlwaysUi(
         gravity = Gravity.CENTER_VERTICAL
         addView(voiceButton, LinearLayout.LayoutParams(0, ctx.dp(32), 1f))
         val size = buttonsUi.getButtonSize(null)
+        addView(aiButton, LinearLayout.LayoutParams(size.first, size.second))
         addView(clipboardButton, LinearLayout.LayoutParams(size.first, size.second))
     }
 
@@ -154,13 +159,15 @@ class AlwaysUi(
         if (voiceToolbar) refreshVoiceColors()
     }
 
-    fun setVoiceAvailable(enabled: Boolean) {
-        voiceButton.isEnabled = enabled
-        voiceButton.alpha = if (enabled) 1f else .45f
+    fun setAssistAvailable(enabled: Boolean) {
+        for (button in listOf(voiceButton, aiButton)) {
+            button.isEnabled = enabled
+            button.alpha = if (enabled) 1f else .45f
+        }
     }
 
     private fun refreshVoiceColors() {
-        val foreground = scope.voiceColor("text", "key_text_color")
+        val foreground = scope.panelColor("text", "key_text_color")
         val icon = ContextCompat.getDrawable(ctx, R.drawable.ic_voice_mic_24)?.mutate()?.apply {
             setTintList(ColorStateList.valueOf(foreground))
             val size = ctx.dp(18)
@@ -170,7 +177,8 @@ class AlwaysUi(
             setSpan(ImageSpan(icon, ImageSpan.ALIGN_BOTTOM), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         voiceButton.setTextColor(foreground)
-        voiceButton.background = voiceButtonBackground(scope.voiceColor("function", "off_key_back_color"), ctx.dp(18).toFloat())
+        voiceButton.background = panelButtonBackground(scope.panelColor("function", "off_key_back_color"), ctx.dp(18).toFloat())
+        aiButton.refreshColors()
         clipboardButton.refreshColors()
     }
 

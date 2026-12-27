@@ -10,6 +10,7 @@ import androidx.navigation.NavController
 import androidx.navigation.createGraph
 import androidx.navigation.fragment.fragment
 import com.osfans.trime.R
+import com.osfans.trime.ui.main.settings.AISettingsFragment
 import com.osfans.trime.ui.main.settings.AdvancedSettingsFragment
 import com.osfans.trime.ui.main.settings.CandidatesSettingsFragment
 import com.osfans.trime.ui.main.settings.ClipboardSettingsFragment
@@ -51,6 +52,9 @@ sealed class NavigationRoute : Parcelable {
 
     @Serializable
     data object Clipboard : NavigationRoute()
+
+    @Serializable
+    data object AI : NavigationRoute()
 
     @Serializable
     data object Advanced : NavigationRoute()
@@ -96,6 +100,9 @@ sealed class NavigationRoute : Parcelable {
             }
             fragment<ClipboardSettingsFragment, Clipboard> {
                 label = ctx.getString(R.string.clipboard)
+            }
+            fragment<AISettingsFragment, AI> {
+                label = ctx.getString(R.string.ai_assistant)
             }
             fragment<AdvancedSettingsFragment, Advanced> {
                 label = ctx.getString(R.string.advanced)

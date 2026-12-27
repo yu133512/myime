@@ -62,6 +62,9 @@ interface DatabaseDao {
     @Query("SELECT * FROM ${DatabaseBean.TABLE_NAME} ORDER BY pinned DESC, time DESC")
     fun allBeans(): PagingSource<Int, DatabaseBean>
 
+    @Query("SELECT text FROM ${DatabaseBean.TABLE_NAME} WHERE TRIM(text) != '' ORDER BY time DESC LIMIT :limit")
+    suspend fun recentTexts(limit: Int): List<String>
+
     @Query("SELECT * FROM ${DatabaseBean.TABLE_NAME} WHERE id=:id LIMIT 1")
     suspend fun get(id: Int): DatabaseBean?
 

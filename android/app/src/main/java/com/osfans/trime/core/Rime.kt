@@ -312,7 +312,7 @@ class Rime :
         handleRimeMessage(4, arrayOf(CommitProto(text)))
     }
 
-    override suspend fun takeCompositionForVoice(): String = withRimeContext {
+    override suspend fun takeComposition(): String = withRimeContext {
         var text = ""
         commitCompositionInner { text = it.text.orEmpty() }
         text

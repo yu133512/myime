@@ -1,10 +1,10 @@
-package com.osfans.trime.ime.voice
+package com.osfans.trime.ime.core
 
 import android.text.InputType
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 
-class VoiceInputTypeTest : StringSpec({
+class AssistInputTypeTest : StringSpec({
     "raw key and password editors reject voice" {
         for (type in listOf(
             InputType.TYPE_NULL,
@@ -14,7 +14,7 @@ class VoiceInputTypeTest : StringSpec({
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
             InputType.TYPE_TEXT_VARIATION_PASSWORD,
-        )) allowsVoice(type) shouldBe false
+        )) allowsAssist(type) shouldBe false
     }
 
     "ordinary editors accept voice" {
@@ -24,6 +24,6 @@ class VoiceInputTypeTest : StringSpec({
             InputType.TYPE_CLASS_NUMBER,
             InputType.TYPE_CLASS_PHONE,
             0x2060, // Google Contacts name fields: person name and capital words, without a class.
-        )) allowsVoice(type) shouldBe true
+        )) allowsAssist(type) shouldBe true
     }
 })

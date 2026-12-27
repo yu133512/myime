@@ -11,6 +11,7 @@ import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.R
+import com.osfans.trime.ai.AIAction
 import com.osfans.trime.core.RimeApi
 import com.osfans.trime.core.RimeConfig
 import com.osfans.trime.core.RimeMessage
@@ -72,8 +73,11 @@ class SwitchOptionWindow(di: DI) :
                 SwitchOptionEntry.Static.Type.Keyboard,
             ),
         ))
-        if (service.canStartVoice()) {
+        if (service.canStartAssist()) {
             add(SwitchOptionEntry.Static("语音", R.drawable.ic_voice_mic_24, SwitchOptionEntry.Static.Type.Voice))
+            add(SwitchOptionEntry.Static("AI 润色", R.drawable.ic_ai_24, SwitchOptionEntry.Static.Type.AIPolish))
+            add(SwitchOptionEntry.Static("AI 回复", R.drawable.ic_ai_reply_24, SwitchOptionEntry.Static.Type.AIReply))
+            add(SwitchOptionEntry.Static("翻译", R.drawable.ic_ai_translate_24, SwitchOptionEntry.Static.Type.AITranslate))
         }
         val schema = rime.run { statusCached.schemaId }
         if (theme.presetKeyboards[WanxiangLayout.NINE]?.wanxiangLayout == true && schema != WanxiangLayout.NINE) {
@@ -109,6 +113,11 @@ class SwitchOptionWindow(di: DI) :
         }
     }
 
+    private fun openAI(action: AIAction) {
+        windowManager.attachWindow(KeyboardWindow)
+        service.openAI(action)
+    }
+
     private val adapter: SwitchOptionAdapter by lazy {
         object : SwitchOptionAdapter() {
             override val scope: ThemeScope = this@SwitchOptionWindow.scope
@@ -140,6 +149,10 @@ class SwitchOptionWindow(di: DI) :
                             windowManager.attachWindow(KeyboardWindow)
                             service.startVoice()
                         }
+
+                        SwitchOptionEntry.Static.Type.AIPolish -> openAI(AIAction.Polish)
+                        SwitchOptionEntry.Static.Type.AIReply -> openAI(AIAction.Reply)
+                        SwitchOptionEntry.Static.Type.AITranslate -> openAI(AIAction.Translate)
 
                         SwitchOptionEntry.Static.Type.WanxiangNine,
                         SwitchOptionEntry.Static.Type.WanxiangFull,
