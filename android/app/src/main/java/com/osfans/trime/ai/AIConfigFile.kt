@@ -28,7 +28,6 @@ internal class AIConfigFile private constructor(
         const val SIZE_LIMIT = 16 * 1024
         private const val FORMAT = "myime-ai-config"
         private const val VERSION = 1
-        private const val MODEL_LIMIT = 200
         private val json = Json { ignoreUnknownKeys = true }
 
         fun of(settings: AISettings, key: String?) =
@@ -56,7 +55,7 @@ internal class AIConfigFile private constructor(
             val model = file.model.trim()
             val key = file.key?.trim()?.takeIf(String::isNotEmpty)
             if (file.format != FORMAT || file.version != VERSION ||
-                model.isEmpty() || model.length > MODEL_LIMIT || model.any(Char::isISOControl)
+                !AIWire.isModelName(model)
             ) {
                 fail(AIError.InvalidConfig)
             }

@@ -12,15 +12,18 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.FileProvider
+import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.ai.AIAction
@@ -46,6 +49,7 @@ class AISettingsFragment : Fragment() {
     private lateinit var address: EditText
     private lateinit var key: EditText
     private lateinit var model: EditText
+    private lateinit var models: Button
     private lateinit var save: Button
     private lateinit var deleteKey: Button
     private lateinit var test: Button
@@ -54,7 +58,7 @@ class AISettingsFragment : Fragment() {
     private lateinit var share: Button
     private lateinit var import: Button
     private val refinementEnabled = AppPrefs.defaultInstance().internal.voiceAIRefinement
-    private var testing: Job? = null
+    private val requests = mutableMapOf<Button, Job>()
     private var canShareKey = false
 
     private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -102,7 +106,13 @@ class AISettingsFragment : Fragment() {
         note("点击 AI 按钮时，会把所显示的那段文字发给你填写的接口。费用和数据政策由该服务商决定。")
         address = field("API 地址", "https://…/v1", plain or InputType.TYPE_TEXT_VARIATION_URI)
         key = field("API Key", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        model = field("模型名", "服务商提供的模型名", plain)
+        model = field("模型名", "点「获取模型」选择，也可以手动填写", plain)
+        models = Button(context).apply {
+            text = MODELS
+            isAllCaps = false
+            setOnClickListener { toggleModels() }
+            column.addView(this)
+        }
         note("公网地址须使用 HTTPS。更换 API 主机并保存后，需要重新填写 Key。Key 加密保存在本机，不会备份。")
 
         fun button(label: String, action: () -> Unit) = Button(context).apply {
@@ -141,7 +151,7 @@ class AISettingsFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         if (savedInstanceState == null) shareDirectory.deleteRecursively()
         val supported = AISettingsStore.systemMasterKey != null
-        for (item in listOf(address, key, model, save, deleteKey, test, refinement, share, import)) item.isEnabled = supported
+        for (item in listOf(address, key, model, models, save, deleteKey, test, refinement, share, import)) item.isEnabled = supported
         if (supported) load(fillFields = true) else status.text = AIError.Unsupported.message
     }
 
@@ -153,7 +163,7 @@ class AISettingsFragment : Fragment() {
 
     override fun onPause() {
         requireActivity().window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        testing?.cancel()
+        requests.values.toList().forEach { it.cancel() }
         super.onPause()
     }
 
@@ -268,22 +278,78 @@ class AISettingsFragment : Fragment() {
         load(fillFields = true, if (needsKey) "已导入，请填写 Key 并保存。" else "已导入")
     }
 
-    private fun toggleTest() {
-        testing?.let {
+    private fun toggleTest() = toggle(test, TEST, "测试") {
+        client.perform(AIAction.Polish, AIClient.TEST_TEXT)
+        report("连接成功")
+    }
+
+    private fun toggleModels() = toggle(models, MODELS, "获取") {
+        val names = client.models(address.text.toString(), key.text.toString())
+        report("共 ${names.size} 个模型")
+        chooseModel(names)
+    }
+
+    /** Runs one request from [button], which cancels it while it is running. */
+    private fun toggle(button: Button, title: String, verb: String, block: suspend () -> Unit) {
+        requests[button]?.let {
             it.cancel()
             return
         }
-        val job = run("正在测试…") {
-            client.perform(AIAction.Polish, AIClient.TEST_TEXT)
-            report("连接成功")
-        }
-        testing = job
-        test.text = "取消测试"
+        val job = run("正在$verb…", block)
+        requests[button] = job
+        button.text = "取消$verb"
         job.invokeOnCompletion {
-            testing = null
+            requests.remove(button)
             if (view == null) return@invokeOnCompletion
-            test.text = TEST
-            if (job.isCancelled) status.text = "已取消测试"
+            button.text = title
+            if (job.isCancelled) status.text = "已取消$verb"
+        }
+    }
+
+    private fun chooseModel(names: List<String>) {
+        val context = requireContext()
+        val shown = ArrayAdapter<String>(context, android.R.layout.simple_list_item_single_choice)
+        val list = ListView(context).apply {
+            adapter = shown
+            choiceMode = ListView.CHOICE_MODE_SINGLE
+        }
+        fun filter(text: String) {
+            shown.clear()
+            shown.addAll(names.filter { it.contains(text.trim(), ignoreCase = true) })
+            list.clearChoices()
+            val current = shown.getPosition(model.text.toString().trim())
+            if (current >= 0) {
+                list.setItemChecked(current, true)
+                list.setSelection(current)
+            }
+        }
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), 0)
+            if (names.size > SEARCH_FROM) {
+                addView(
+                    EditText(context).apply {
+                        hint = "搜索模型"
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                        imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_DONE
+                        doAfterTextChanged { filter(it.toString()) }
+                    },
+                )
+            }
+            addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        filter("")
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("选择模型")
+            .setView(content)
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+        list.setOnItemClickListener { _, _, position, _ ->
+            shown.getItem(position)?.let {
+                model.setText(it)
+                report("已选择 $it，点「保存」后生效。")
+            }
+            dialog.dismiss()
         }
     }
 
@@ -306,5 +372,7 @@ class AISettingsFragment : Fragment() {
 
     private companion object {
         const val TEST = "测试连接"
+        const val MODELS = "获取模型"
+        const val SEARCH_FROM = 8
     }
 }

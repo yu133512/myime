@@ -41,6 +41,17 @@ class AIWireTest : FunSpec({
         File("src/main/assets/ai/prompts.json").readText() shouldBe sharedPrompts()
     }
 
+    test("reads model names, dropping duplicates and unusable ones") {
+        fun models(json: String) = AIWire.models(json.encodeToByteArray())
+        val long = "x".repeat(201)
+        models("""{"object":"list","data":[{"id":"b","owned_by":"x"},{"id":" A/1 "},{"id":"b"},{"id":" "},{"id":"a\nb"},{"id":"$long"}]}""") shouldBe
+            listOf("A/1", "b")
+        errorOf { models("""{"data":[]}""") } shouldBe AIError.ModelsUnavailable
+        for (invalid in listOf("", "<html>", "[]", "{}", """{"data":[{"name":"a"}]}""")) {
+            errorOf { models(invalid) } shouldBe AIError.InvalidResponse
+        }
+    }
+
     test("all shared cases") {
         val fixture = Json.parseToJsonElement(sharedFile("cases.json")).jsonObject
         val model = fixture.getValue("model").jsonPrimitive.content

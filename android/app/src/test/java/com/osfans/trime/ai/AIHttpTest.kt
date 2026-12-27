@@ -97,6 +97,53 @@ class AIHttpTest : FunSpec({
         }
     }
 
+    test("gets the models without a body") {
+        FakeServer { it.reply(200) }.use { server ->
+            AIHttp().send(AIEndpoint.parse(server.base), "sk-test", null).decodeToString() shouldBe OK
+            val request = server.requests.single()
+            request.line shouldBe "GET /v1/models HTTP/1.1"
+            request.headers["authorization"] shouldBe "Bearer sk-test"
+            request.headers["user-agent"] shouldBe "MyIME"
+            listOf("content-type", "content-length").none { it in request.headers } shouldBe true
+        }
+    }
+
+    test("lists models for unsaved settings and only sends a saved key to its own host") {
+        val directory = createTemporaryDirectory()
+        val store = AISettingsStore(directory, MemoryMasterKey())
+        val sent = mutableListOf<Pair<String, String>>()
+        var answer: () -> ByteArray = { """{"data":[{"id":"b"},{"id":"A"}]}""".encodeToByteArray() }
+        val client = AIClient(
+            store,
+            { endpoint, key, data ->
+                data shouldBe null
+                sent += endpoint.modelsUrl to key
+                answer()
+            },
+        ) { error("no prompt is needed") }
+
+        errorOf { client.models("https://a.example/v1", "") } shouldBe AIError.KeyMissing
+        errorOf { client.models("", "sk") } shouldBe AIError.InvalidAddress
+        errorOf { client.models("https://a.example/v1", "sk 中文") } shouldBe AIError.InvalidKey
+        client.models(" https://a.example/v1/ ", " sk-new ") shouldBe listOf("A", "b")
+        store.status().settings shouldBe null
+
+        store.save(AISettings("https://a.example/v1", "m"), "sk-saved")
+        client.models("https://a.example/v2", "") shouldBe listOf("A", "b")
+        errorOf { client.models("https://b.example/v1", "") } shouldBe AIError.KeyMissing
+        sent shouldBe listOf("https://a.example/v1/models" to "sk-new", "https://a.example/v2/models" to "sk-saved")
+
+        for (error in listOf(AIError.NotFound, AIError.RequestRejected, AIError.InvalidResponse)) {
+            answer = { fail(error) }
+            errorOf { client.models("https://a.example/v1", "") } shouldBe AIError.ModelsUnavailable
+        }
+        answer = { fail(AIError.InvalidKey) }
+        errorOf { client.models("https://a.example/v1", "") } shouldBe AIError.InvalidKey
+        answer = { "<html>".encodeToByteArray() }
+        errorOf { client.models("https://a.example/v1", "") } shouldBe AIError.ModelsUnavailable
+        directory.deleteRecursively()
+    }
+
     test("maps every status and never retries") {
         mapOf(
             302 to AIError.Redirect, 307 to AIError.Redirect, 308 to AIError.Redirect,
@@ -187,7 +234,7 @@ class AIHttpTest : FunSpec({
         val directory = createTemporaryDirectory()
         val store = AISettingsStore(directory, MemoryMasterKey())
         store.save(AISettings("https://example.com/v1", "m"), "sk")
-        val client = AIClient(store, { _, _, data -> sent += data.decodeToString(); gate.await() }) { sharedPrompts() }
+        val client = AIClient(store, { _, _, data -> sent += data!!.decodeToString(); gate.await() }) { sharedPrompts() }
         runBlocking {
             val first = async(Dispatchers.Default) { client.perform(AIAction.Polish, "一") }
             while (sent.isEmpty()) Thread.sleep(5)

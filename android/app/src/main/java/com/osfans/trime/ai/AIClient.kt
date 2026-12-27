@@ -22,13 +22,33 @@ internal class AIClient(
 
     suspend fun perform(action: AIAction, text: String): List<String> {
         AIWire.validate(text)
-        if (!running.compareAndSet(false, true)) fail(AIError.Busy)
-        try {
+        return exclusive {
             val (credentials, body) = withContext(io) {
                 store.credentials().let { it to wire.body(it.model, action, text) }
             }
             val response = transport.send(credentials.endpoint, credentials.key, body)
-            return withContext(io) { AIWire.result(action, response) }
+            withContext(io) { AIWire.result(action, response) }
+        }
+    }
+
+    /** Lists the models for settings that may not be saved yet. Sends the key and no text. */
+    suspend fun models(address: String, key: String): List<String> = exclusive {
+        val (endpoint, usedKey) = withContext(io) { store.enteredCredentials(address, key) }
+        try {
+            val response = transport.send(endpoint, usedKey, null)
+            withContext(io) { AIWire.models(response) }
+        } catch (failure: AIException) {
+            when (failure.error) {
+                AIError.NotFound, AIError.RequestRejected, AIError.InvalidResponse -> fail(AIError.ModelsUnavailable)
+                else -> throw failure
+            }
+        }
+    }
+
+    private suspend fun <T> exclusive(block: suspend () -> T): T {
+        if (!running.compareAndSet(false, true)) fail(AIError.Busy)
+        try {
+            return block()
         } finally {
             running.set(false)
         }

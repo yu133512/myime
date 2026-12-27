@@ -115,6 +115,19 @@ internal class AISettingsStore(private val directory: File, private val master: 
         return AICredentials(endpoint, settings.model, key)
     }
 
+    /** For fields that are not saved yet. The saved key only stands in for an empty one on its own host. */
+    @Synchronized
+    fun enteredCredentials(address: String, key: String): Pair<AIEndpoint, String> {
+        if (master == null) fail(AIError.Unsupported)
+        val endpoint = AIEndpoint.parse(address)
+        val usedKey = key.trim().ifEmpty {
+            val savedHost = load()?.let { AIEndpoint.parse(it.address).host }
+            (if (savedHost == endpoint.host) readKey(endpoint.host) else null) ?: fail(AIError.KeyMissing)
+        }
+        validateKey(usedKey)
+        return endpoint to usedKey
+    }
+
     private fun load(): AISettings? = try {
         if (settingsFile.exists()) Json.decodeFromString<AISettings>(settingsFile.readText()) else null
     } catch (_: IOException) {

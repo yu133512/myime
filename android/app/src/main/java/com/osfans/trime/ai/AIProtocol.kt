@@ -28,6 +28,8 @@ enum class AIAction(val title: String, internal val key: String) {
 enum class AIError(val message: String) {
     NotConfigured("请在 MyIME App 的「AI 助手」中配置 API 地址、Key 和模型名。"),
     InvalidAddress("请输入有效的 API 地址。公网地址须使用 HTTPS，本机或局域网地址可使用 HTTP。"),
+    KeyMissing("请先填写 API Key，再获取模型。"),
+    ModelsUnavailable("没有获取到模型列表。请检查 API 地址，一般以 /v1 结尾。服务商不提供列表时，请手动填写模型名。"),
     InvalidKey("Key 无效或没有访问权限，请在 App 中检查。"),
     NotFound("接口地址或模型不存在，请在 App 中检查。"),
     RequestRejected("服务拒绝了请求，请检查模型名和 API 地址"),
@@ -59,13 +61,17 @@ internal class AIEndpoint private constructor(
     val base: String,
     val host: String,
     val port: Int,
-    val file: String,
+    private val path: String,
     val secure: Boolean,
 ) {
     val url get() = base + SUFFIX
+    val file get() = path + SUFFIX
+    val modelsUrl get() = base + MODELS
+    val modelsFile get() = path + MODELS
 
     companion object {
         private const val SUFFIX = "/chat/completions"
+        private const val MODELS = "/models"
 
         fun parse(address: String): AIEndpoint {
             val value = address.trim()
@@ -86,7 +92,7 @@ internal class AIEndpoint private constructor(
             }
             val path = uri.rawPath.orEmpty().trimEnd('/').removeSuffix(SUFFIX).trimEnd('/')
             val port = if (uri.port == -1) "" else ":${uri.port}"
-            return AIEndpoint("$scheme://$rawHost$port$path", host, uri.port, path + SUFFIX, scheme == "https")
+            return AIEndpoint("$scheme://$rawHost$port$path", host, uri.port, path, scheme == "https")
         }
 
         /** Decides from the text alone. Names are checked again once they are resolved. */
@@ -148,6 +154,12 @@ internal class AIWire(promptsJson: String) {
         class Message(val content: String? = null)
     }
 
+    @Serializable
+    private class Models(val data: List<Model>) {
+        @Serializable
+        class Model(val id: String)
+    }
+
     private val prompts = try {
         json.decodeFromString<Prompts>(promptsJson).takeIf { it.version == 1 }?.actions
     } catch (_: SerializationException) {
@@ -178,6 +190,7 @@ internal class AIWire(promptsJson: String) {
     companion object {
         const val INPUT_LIMIT = 6000
         const val RESPONSE_LIMIT = 1_048_576
+        private const val MODEL_LIMIT = 200
 
         private val json = Json { ignoreUnknownKeys = true }
         private val thinking = Regex("(?is)<think\\b[^>]*>.*?(?:</think\\s*>|\\z)")
@@ -208,6 +221,16 @@ internal class AIWire(promptsJson: String) {
                 else -> fail(AIError.InvalidResponse)
             }
         }
+
+        /** The model names from the service, which are shown to the user and saved, so odd ones are dropped. */
+        fun models(data: ByteArray): List<String> = decode<Models>(data.decodeToString()).data
+            .map { it.id.trim() }
+            .filter(::isModelName)
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .ifEmpty { fail(AIError.ModelsUnavailable) }
+
+        fun isModelName(name: String) = name.isNotBlank() && name.length <= MODEL_LIMIT && name.none(Char::isISOControl)
 
         fun result(action: AIAction, data: ByteArray): List<String> {
             val response = decode<Response>(data.decodeToString())

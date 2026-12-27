@@ -15,19 +15,20 @@ import kotlin.concurrent.thread
 import kotlin.coroutines.resumeWithException
 
 internal fun interface AITransport {
-    suspend fun send(endpoint: AIEndpoint, key: String, body: ByteArray): ByteArray
+    /** Posts [body] for a completion, or gets the list of models when it is null. */
+    suspend fun send(endpoint: AIEndpoint, key: String, body: ByteArray?): ByteArray
 }
 
 /**
  * The only networking code in the app (enforced by scripts/tests/check_step1.py).
- * One POST, no redirects, cookies, cache or retries.
+ * One request, no redirects, cookies, cache or retries.
  */
 internal class AIHttp(
     private val timeoutMs: Long = 45_000,
     private val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
     private val isOnline: () -> Boolean = { true },
 ) : AITransport {
-    override suspend fun send(endpoint: AIEndpoint, key: String, body: ByteArray): ByteArray =
+    override suspend fun send(endpoint: AIEndpoint, key: String, body: ByteArray?): ByteArray =
         withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine { continuation ->
                 val call = Call(endpoint, key, body)
@@ -54,7 +55,7 @@ internal class AIHttp(
         else -> AIException(AIError.Connection)
     }
 
-    private inner class Call(private val endpoint: AIEndpoint, private val key: String, private val body: ByteArray) {
+    private inner class Call(private val endpoint: AIEndpoint, private val key: String, private val body: ByteArray?) {
         private var connection: HttpURLConnection? = null
         private var cancelled = false
 
@@ -65,7 +66,7 @@ internal class AIHttp(
                 connection = opened
             }
             try {
-                opened.outputStream.use { it.write(body) }
+                if (body != null) opened.outputStream.use { it.write(body) }
                 AIWire.checkStatus(opened.responseCode)
                 if (opened.contentLength > AIWire.RESPONSE_LIMIT) fail(AIError.ResponseTooLarge)
                 return opened.inputStream.use { input ->
@@ -95,28 +96,30 @@ internal class AIHttp(
 
         private fun open(): HttpURLConnection {
             val connection = if (endpoint.secure) {
-                URL(endpoint.url).openConnection() as HttpURLConnection
+                URL(if (body == null) endpoint.modelsUrl else endpoint.url).openConnection() as HttpURLConnection
             } else {
                 // Connect to the address that was checked. A name could resolve elsewhere the next time,
                 // and a proxy would carry the unencrypted text outside the local network.
                 val addresses = resolve(endpoint.host)
                 if (addresses.isEmpty() || !addresses.all(AIEndpoint::isLocal)) fail(AIError.InvalidAddress)
                 val address = addresses.firstOrNull { it is Inet4Address } ?: addresses.first()
-                val url = URL("http", address.hostAddress, endpoint.port, endpoint.file)
+                val url = URL("http", address.hostAddress, endpoint.port, if (body == null) endpoint.modelsFile else endpoint.file)
                 (url.openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
                     setRequestProperty("Host", endpoint.base.substringAfter("://").substringBefore('/'))
                 }
             }
             return connection.apply {
-                requestMethod = "POST"
-                doOutput = true
                 useCaches = false
                 instanceFollowRedirects = false
                 connectTimeout = timeoutMs.toInt()
                 readTimeout = timeoutMs.toInt()
-                // A streamed body cannot be sent twice, which rules out silent retries.
-                setFixedLengthStreamingMode(body.size)
-                setRequestProperty("Content-Type", "application/json")
+                if (body != null) {
+                    requestMethod = "POST"
+                    doOutput = true
+                    // A streamed body cannot be sent twice, which rules out silent retries.
+                    setFixedLengthStreamingMode(body.size)
+                    setRequestProperty("Content-Type", "application/json")
+                }
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Authorization", "Bearer $key")
                 setRequestProperty("Connection", "close")
