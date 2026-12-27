@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ImageSpan
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.ViewAnimator
@@ -91,6 +92,9 @@ class AlwaysUi(
         text = "点击说话"
         textSize = 14f
         maxLines = 1
+        // A short pill that still gives way on narrow screens and grows with a large system font.
+        minWidth = ctx.dp(160)
+        setPadding(ctx.dp(12), 0, ctx.dp(12), 0)
         contentDescription = "点击说话"
     }
 
@@ -104,7 +108,15 @@ class AlwaysUi(
 
     private val defaultToolbar = LinearLayout(ctx).apply {
         gravity = Gravity.CENTER_VERTICAL
-        addView(voiceButton, LinearLayout.LayoutParams(0, ctx.dp(32), 1f))
+        addView(
+            FrameLayout(ctx).apply {
+                addView(
+                    voiceButton,
+                    FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, ctx.dp(36), Gravity.CENTER),
+                )
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f),
+        )
         val size = buttonsUi.getButtonSize(null)
         addView(aiButton, LinearLayout.LayoutParams(size.first, size.second))
         addView(clipboardButton, LinearLayout.LayoutParams(size.first, size.second))
