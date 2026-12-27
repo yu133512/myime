@@ -15,15 +15,20 @@ import androidx.core.content.ContextCompat
 import com.osfans.trime.R
 import com.osfans.trime.core.RimeMessage
 import com.osfans.trime.core.SchemaItem
+import com.osfans.trime.core.CompositionProto
+import com.osfans.trime.core.WanxiangLayout
 import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.data.theme.Theme
+import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.data.theme.model.TextKeyboard
 import com.osfans.trime.ime.broadcast.EnterKeyDisplayDelegate
 import com.osfans.trime.ime.broadcast.InputBroadcastReceiver
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.keyboard.KeyboardPrefs.isLandscapeMode
 import com.osfans.trime.ime.popup.PopupDelegate
+import com.osfans.trime.ime.symbol.LiquidWindow
 import com.osfans.trime.ime.window.BoardWindow
+import com.osfans.trime.ime.window.BoardWindowManager
 import com.osfans.trime.ime.window.ResidentWindow
 import com.osfans.trime.util.isLandscape
 import kotlinx.coroutines.channels.BufferOverflow
@@ -46,10 +51,13 @@ class KeyboardWindow(di: DI) :
     InputBroadcastReceiver {
     private val service: TrimeInputMethodService by instance()
     private val theme: Theme by instance()
+    private val scope: ThemeScope by instance()
     private val rime: RimeSession by instance()
     private val commonKeyboardActionListener: CommonKeyboardActionListener by instance()
     private val popup: PopupDelegate by instance()
     private val enterKeyDisplay: EnterKeyDisplayDelegate by instance()
+    private val windowManager: BoardWindowManager by instance()
+    private val liquidWindow: LiquidWindow by instance()
 
     private val cursorCapsMode: Int
         get() =
@@ -72,6 +80,9 @@ class KeyboardWindow(di: DI) :
     private lateinit var keyboardView: FrameLayout
 
     companion object : ResidentWindow.Key {
+        /** Mode to restore after a Latin-only field. Rotation and theme changes recreate this window. */
+        private var tempAsciiMode: Boolean? = null
+
         lateinit var currentKeyboard: Keyboard
     }
 
@@ -82,10 +93,10 @@ class KeyboardWindow(di: DI) :
     private var currentKeyboardId = ""
     private var lastKeyboardId = ""
     private var lastLockKeyboardId = ""
-    private var tempAsciiMode: Boolean? = null
     private val cachedKeyboards = mutableMapOf<String, Pair<Keyboard, KeyboardView>>()
     private val activeKeyboard: Keyboard? get() = cachedKeyboards[currentKeyboardId]?.first
     private val currentKeyboardView: KeyboardView? get() = cachedKeyboards[currentKeyboardId]?.second
+    private var wanxiangView: WanxiangKeyboardView? = null
 
     private val keyboardActionListener = commonKeyboardActionListener.listener
 
@@ -113,6 +124,11 @@ class KeyboardWindow(di: DI) :
     }
 
     private fun detachCurrentView() {
+        wanxiangView?.let {
+            it.cancelGestures()
+            keyboardView.removeView(it)
+        }
+        wanxiangView = null
         currentKeyboardView?.also {
             it.onDetach()
             keyboardView.removeView(it)
@@ -176,14 +192,13 @@ class KeyboardWindow(di: DI) :
         }
 
         keyboard.also {
-            runBlocking { _currentKeyboardHeight.emit(it.keyboardHeight) }
             if (it.isLock) lastLockKeyboardId = target
             dispatchCapsState(it::setShifted)
 
             val currentMode = rime.run { statusCached }.isAsciiMode
             val targetMode = if (it.resetAsciiMode) it.asciiMode else it.lastAsciiMode
 
-            if (currentMode != targetMode) {
+            if (config?.wanxiangLayout != true && currentMode != targetMode) {
                 service.postRimeJob {
                     commitComposition()
                     setRuntimeOption("ascii_mode", targetMode)
@@ -193,7 +208,25 @@ class KeyboardWindow(di: DI) :
             currentKeyboard = it
         }
 
-        view.let {
+        val nine = theme.presetKeyboards[WanxiangLayout.NINE]
+        val full = theme.presetKeyboards[WanxiangLayout.FULL]
+        val native = if (config?.wanxiangLayout == true && WanxiangLayout.isSupported(target) &&
+            nine?.wanxiangLayout == true && nine.keys.size == 16 &&
+            full?.wanxiangLayout == true && full.keys.size == 31
+        ) {
+            WanxiangKeyboardView(service, scope, rime, target, nine, full, enterKeyDisplay, keyboardActionListener) {
+                val index = theme.liquidKeyboard.keyboards.indexOfFirst { it.id == "cn" }
+                if (index >= 0) {
+                    windowManager.attachWindow(LiquidWindow)
+                    liquidWindow.setDataByIndex(index)
+                }
+            }
+        } else {
+            null
+        }
+        wanxiangView = native
+        runBlocking { _currentKeyboardHeight.emit(native?.boardHeight ?: keyboard.keyboardHeight) }
+        (native ?: view).let {
             keyboardView.apply {
                 (it.parent as? android.view.ViewGroup)?.removeView(it)
                 add(it, lParams(matchParent, matchParent))
@@ -289,10 +322,16 @@ class KeyboardWindow(di: DI) :
     /** Repaints the keyboard after a color-scheme switch; keys re-resolve their colors. */
     override fun refreshColors() {
         currentKeyboardView?.invalidateAllKeys()
+        wanxiangView?.refreshColors()
     }
 
     override fun onEnterKeyLabelUpdate(label: String) {
         cachedKeyboards.values.forEach { (_, view) -> view.invalidateAllKeys() }
+        wanxiangView?.refreshEnter()
+    }
+
+    override fun onCompositionUpdate(data: CompositionProto) {
+        wanxiangView?.refreshInput()
     }
 
     override fun onStartInput(info: EditorInfo) {
@@ -325,6 +364,7 @@ class KeyboardWindow(di: DI) :
                 }
             }
         switchKeyboard(targetKeyboard)
+        wanxiangView?.onEditorChanged()
         val isAsciiMode = rime.run { statusCached }.isAsciiMode
         if (targetKeyboard == ".ascii" || targetKeyboard == "number") {
             if (tempAsciiMode == null) {
@@ -403,6 +443,7 @@ class KeyboardWindow(di: DI) :
                 activeKeyboard?.resetShift()
             }
         }
+        if (option == "ascii_mode") wanxiangView?.onAsciiOptionChanged()
         currentKeyboardView?.invalidateAllKeys()
     }
 
@@ -410,6 +451,7 @@ class KeyboardWindow(di: DI) :
     }
 
     override fun onDetached() {
+        wanxiangView?.cancelGestures()
         currentKeyboardView?.onDetach()
     }
 }

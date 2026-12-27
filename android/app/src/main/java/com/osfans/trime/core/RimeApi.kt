@@ -6,12 +6,17 @@
 package com.osfans.trime.core
 
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
 interface RimeApi {
     val messageFlow: SharedFlow<RimeMessage<*>>
 
     val isReady: Boolean
+
+    val dictionaryPreparation: StateFlow<DictionaryPreparation>
+
+    val t9Input: String
 
     val schemaCached: RimeSchema
 
@@ -75,9 +80,13 @@ interface RimeApi {
 
     suspend fun commitComposition(): Boolean
 
+    suspend fun commitLiteral(text: String)
+
     suspend fun clearComposition()
 
     suspend fun getRawInput(): String
+
+    suspend fun replaceT9Input(expected: String, replacement: String): Boolean
 
     suspend fun setRuntimeOption(
         option: String,

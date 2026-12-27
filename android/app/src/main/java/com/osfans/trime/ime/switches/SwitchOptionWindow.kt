@@ -15,6 +15,7 @@ import com.osfans.trime.core.RimeApi
 import com.osfans.trime.core.RimeConfig
 import com.osfans.trime.core.RimeMessage
 import com.osfans.trime.core.SchemaItem
+import com.osfans.trime.core.WanxiangLayout
 import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.daemon.launchOnReady
 import com.osfans.trime.data.theme.Theme
@@ -23,7 +24,9 @@ import com.osfans.trime.ime.bar.ui.ToolButton
 import com.osfans.trime.ime.broadcast.InputBroadcastReceiver
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.dialog.EnabledSchemaPickerDialog
+import com.osfans.trime.ime.keyboard.KeyboardWindow
 import com.osfans.trime.ime.window.BoardWindow
+import com.osfans.trime.ime.window.BoardWindowManager
 import com.osfans.trime.ui.main.settings.ThemePickerDialog
 import com.osfans.trime.util.AppUtils
 import kotlinx.coroutines.launch
@@ -43,10 +46,11 @@ class SwitchOptionWindow(di: DI) :
     private val service: TrimeInputMethodService by instance()
     private val rime: RimeSession by instance()
     private val scope: ThemeScope by instance()
+    private val windowManager: BoardWindowManager by instance()
     private val theme: Theme get() = scope.theme
 
-    private val staticEntries by lazy {
-        arrayOf(
+    private fun staticEntries(): List<SwitchOptionEntry.Static> = buildList {
+        addAll(listOf(
             SwitchOptionEntry.Static(
                 context.getString(R.string.theme),
                 R.drawable.ic_baseline_color_lens_24,
@@ -67,7 +71,14 @@ class SwitchOptionWindow(di: DI) :
                 R.drawable.ic_baseline_keyboard_24,
                 SwitchOptionEntry.Static.Type.Keyboard,
             ),
-        )
+        ))
+        val schema = rime.run { statusCached.schemaId }
+        if (theme.presetKeyboards[WanxiangLayout.NINE]?.wanxiangLayout == true && schema != WanxiangLayout.NINE) {
+            add(SwitchOptionEntry.Static("切到九键", R.drawable.ic_baseline_keyboard_24, SwitchOptionEntry.Static.Type.WanxiangNine))
+        }
+        if (theme.presetKeyboards[WanxiangLayout.FULL]?.wanxiangLayout == true && schema != WanxiangLayout.FULL) {
+            add(SwitchOptionEntry.Static("切到 26 键", R.drawable.ic_baseline_keyboard_24, SwitchOptionEntry.Static.Type.WanxiangFull))
+        }
     }
 
     var popupMenu: PopupMenu? = null
@@ -122,6 +133,14 @@ class SwitchOptionWindow(di: DI) :
 
                         SwitchOptionEntry.Static.Type.Keyboard -> AppUtils.launchMainToKeyboard(context)
 
+                        SwitchOptionEntry.Static.Type.WanxiangNine,
+                        SwitchOptionEntry.Static.Type.WanxiangFull,
+                        -> {
+                            val schema = if (entry.type == SwitchOptionEntry.Static.Type.WanxiangNine) WanxiangLayout.NINE else WanxiangLayout.FULL
+                            service.switchWanxiangLayout(schema)
+                            windowManager.attachWindow(KeyboardWindow)
+                        }
+
                         SwitchOptionEntry.Static.Type.ThemeList -> showDialog { r ->
                             ThemePickerDialog.build(service.lifecycleScope, context) {
                                 r.commitComposition()
@@ -171,10 +190,7 @@ class SwitchOptionWindow(di: DI) :
     private fun updateSchemaOptionEntries() {
         val switches = rime.run { schemaCached }.switches
         adapter.submitList(
-            listOf(
-                *staticEntries,
-                *switches.mapNotNull { SwitchOptionEntry.fromSwitch(rime, it) }.toTypedArray(),
-            ),
+            staticEntries() + switches.mapNotNull { SwitchOptionEntry.fromSwitch(rime, it) },
         )
     }
 
@@ -224,10 +240,7 @@ class SwitchOptionWindow(di: DI) :
             val data = api.currentSchema().switches
             service.lifecycleScope.launch {
                 adapter.submitList(
-                    listOf(
-                        *staticEntries,
-                        *data.mapNotNull { SwitchOptionEntry.fromSwitch(rime, it) }.toTypedArray(),
-                    ),
+                    staticEntries() + data.mapNotNull { SwitchOptionEntry.fromSwitch(rime, it) },
                 )
             }
         }

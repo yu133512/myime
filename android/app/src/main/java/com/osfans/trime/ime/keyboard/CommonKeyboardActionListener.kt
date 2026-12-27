@@ -14,6 +14,8 @@ import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.R
 import com.osfans.trime.core.KeyModifiers
 import com.osfans.trime.core.RimeApi
+import com.osfans.trime.core.DictionaryPreparation
+import com.osfans.trime.core.WanxiangLayout
 import com.osfans.trime.core.RimeKeyEvent
 import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.daemon.launchOnReady
@@ -122,7 +124,7 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                 val text = action.getText(KeyboardWindow.currentKeyboard)
                 val shouldHandle = when {
                     action.commit.isNotEmpty() -> {
-                        service.commitText(action.commit)
+                        if (!service.dispatchUnpreparedText(action.commit)) service.commitText(action.commit)
                         false
                     }
 
@@ -152,12 +154,19 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
             private fun handleSwitchCharset(action: KeyAction) {
                 val option = action.toggle.ifEmpty { return }
 
+                if (option == "ascii_mode" && service.dictionaryPreparation.value != DictionaryPreparation.Ready) {
+                    service.setPreparationAscii(!service.isPreparationAscii())
+                    return
+                }
                 rime.launchOnReady { api ->
                     service.lifecycleScope.launch {
                         val isEnabled = api.getRuntimeOption(option)
                         val isComposing = api.statusCached.isComposing
+                        if (option == "ascii_mode" && api.statusCached.schemaId == WanxiangLayout.NINE && isComposing) {
+                            api.commitComposition()
+                        }
                         api.setRuntimeOption(option, !isEnabled)
-                        if (option == "ascii_mode" && isComposing) {
+                        if (option == "ascii_mode" && isComposing && api.statusCached.schemaId != WanxiangLayout.NINE) {
                             api.getRawInput().takeIf { it.isNotEmpty() }?.let {
                                 service.commitText(it)
                                 api.clearComposition()
@@ -373,6 +382,7 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                 keyEventCode: Int,
                 metaState: Int,
             ) {
+                if (service.dispatchUnpreparedKey(keyEventCode, metaState)) return
                 // An uppercase letter key (e.g. from `{x: A}`) is passed to
                 // rime as the uppercase keysym with Shift, matching what a
                 // physical keyboard reports via the unicode char, so that
@@ -416,6 +426,7 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
 
             override fun onText(input: String) {
                 if (input.isEmpty()) return
+                if (service.dispatchUnpreparedText(input)) return
                 val status = rime.run { statusCached }
                 if (!input[0].isAsciiPrintable() && status.isComposing) {
                     service.postRimeJob { commitComposition() }

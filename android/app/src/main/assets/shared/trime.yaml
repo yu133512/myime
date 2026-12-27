@@ -141,7 +141,8 @@ preset_color_schemes:
   default:
     name: 預設／default #方案名稱
     author: osfans #作者資訊
-    back_color: 0xe4e7e9 #候選區背景
+    dark_scheme: default_dark
+    back_color: 0xdfe1e5 #候選區背景
     border_color: 0xc1c7ca #邊框
     candidate_separator_color: 0xc1c7ca #候選分割背景
     candidate_text_color: 0x5a676e #候選文字
@@ -162,7 +163,7 @@ preset_color_schemes:
     #key_border_color: 0xeceff1 #按鍵邊框
     key_symbol_color: 0x5f6b73 #按鍵符號
     key_text_color: 0x37474f #按鍵文字
-    keyboard_back_color: 0xffffff #鍵盤背景
+    keyboard_back_color: 0xdfe1e5 #鍵盤背景
     label_color: 0x000000 #標籤
     off_key_back_color: 0xd3d7da #按鍵關閉狀態背景
     off_key_text_color: 0x000000 #按鍵關閉狀態文字
@@ -172,7 +173,59 @@ preset_color_schemes:
     preview_text_color: 0x23948e #按鍵提示文字
     shadow_color: 0x000000 #按鍵文字陰影
     text_color: 0x5a676e #編碼
-    text_back_color: 0xcce4e7e9 #編碼區背景
+    text_back_color: 0xccdfe1e5 #編碼區背景
+
+    # Palette for the built-in Wanxiang keyboard layouts.
+    wanxiang_board: 0xdfe1e5
+    wanxiang_letter: 0xffffff
+    wanxiang_function: 0xbdc2c7
+    wanxiang_text: 0x17181a
+    wanxiang_secondary: 0x616770
+    wanxiang_enter: 0x0874df
+    wanxiang_enter_text: 0xffffff
+
+  default_dark:
+    name: 预设深色／default dark
+    author: MyIME
+    light_scheme: default
+    back_color: 0x2b2c30
+    border_color: 0x3f4147
+    candidate_separator_color: 0x3f4147
+    candidate_text_color: 0xd6d8dc
+    comment_text_color: 0x9da1a8
+    hilited_back_color: 0xcc4a4c52
+    hilited_candidate_back_color: 0x4a4c52
+    hilited_candidate_text_color: 0xffffff
+    hilited_comment_text_color: 0xffffff
+    hilited_key_back_color: 0x6a6c73
+    hilited_key_symbol_color: 0xffffff
+    hilited_key_text_color: 0xffffff
+    hilited_off_key_back_color: 0x56585e
+    hilited_off_key_text_color: 0xffffff
+    hilited_on_key_back_color: 0x56585e
+    hilited_on_key_text_color: 0xffffff
+    hilited_text_color: 0x5fc9c3
+    key_back_color: 0x56585e
+    key_symbol_color: 0xc4c7cc
+    key_text_color: 0xf5f5f7
+    keyboard_back_color: 0x2b2c30
+    label_color: 0xf5f5f7
+    off_key_back_color: 0x3f4147
+    off_key_text_color: 0xf5f5f7
+    on_key_back_color: 0x23948e
+    on_key_text_color: 0xffffff
+    preview_back_color: 0x6a6c73
+    preview_text_color: 0xffffff
+    shadow_color: 0x000000
+    text_color: 0xd6d8dc
+    text_back_color: 0xcc2b2c30
+    wanxiang_board: 0x2b2c30
+    wanxiang_letter: 0x56585e
+    wanxiang_function: 0x3f4147
+    wanxiang_text: 0xf5f5f7
+    wanxiang_secondary: 0xc4c7cc
+    wanxiang_enter: 0x1769c4
+    wanxiang_enter_text: 0xffffff
 
   aqua:
     name: 碧水／Aqua
@@ -973,6 +1026,65 @@ preset_keys:
   RepeatCommit: { label: 重复,  command: commit, option: "%1$s" } #重复输入刚上屏的内容
 
 preset_keyboards:
+  t9:
+    name: 万象九键
+    wanxiang_layout: true
+    ascii_mode: 0
+    lock: true
+    keys:
+    - {click: '1', label: '@#', long_click: '1'}
+    - {click: '2', label: 'ABC', long_click: '2'}
+    - {click: '3', label: 'DEF', long_click: '3'}
+    - {click: '4', label: 'GHI', long_click: '4'}
+    - {click: '5', label: 'JKL', long_click: '5'}
+    - {click: '6', label: 'MNO', long_click: '6'}
+    - {click: '7', label: 'PQRS', long_click: '7'}
+    - {click: '8', label: 'TUV', long_click: '8'}
+    - {click: '9', label: 'WXYZ', long_click: '9'}
+    - {click: BackSpace, label: '⌫'}
+    - {click: Escape, label: 重输}
+    - {click: Keyboard_symbols, label: 符号}
+    - {click: Keyboard_number, label: '123'}
+    - {click: space, label: 空格}
+    - {click: Mode_switch, label: 中英}
+    - {click: Return, label: 换行}
+  wanxiang:
+    name: 万象 26 键
+    wanxiang_layout: true
+    ascii_mode: 0
+    lock: true
+    keys:
+    - {click: 'q', long_click: '1'}
+    - {click: 'w', long_click: '2'}
+    - {click: 'e', long_click: '3'}
+    - {click: 'r', long_click: '4'}
+    - {click: 't', long_click: '5'}
+    - {click: 'y', long_click: '6'}
+    - {click: 'u', long_click: '7'}
+    - {click: 'i', long_click: '8'}
+    - {click: 'o', long_click: '9'}
+    - {click: 'p', long_click: '0'}
+    - {click: 'a', long_click: '@'}
+    - {click: 's', long_click: '#'}
+    - {click: 'd', long_click: '%'}
+    - {click: 'f', long_click: '&'}
+    - {click: 'g', long_click: '-'}
+    - {click: 'h', long_click: '+'}
+    - {click: 'j', long_click: '('}
+    - {click: 'k', long_click: ')'}
+    - {click: 'l', long_click: '!'}
+    - {click: 'z', long_click: '*'}
+    - {click: 'x', long_click: '?'}
+    - {click: 'c', long_click: ':'}
+    - {click: 'v', long_click: ';'}
+    - {click: 'b', long_click: '.'}
+    - {click: 'n', long_click: ','}
+    - {click: 'm', long_click: '/'}
+    - {click: Keyboard_symbols, label: 符号}
+    - {click: Keyboard_number, label: '123'}
+    - {click: space, label: 空格}
+    - {click: Mode_switch, label: 中英}
+    - {click: Return, label: 换行}
   default:
     name: 預設40鍵
     author: "osfans <waxaca@163.com>"

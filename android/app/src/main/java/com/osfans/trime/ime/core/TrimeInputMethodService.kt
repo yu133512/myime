@@ -39,6 +39,8 @@ import com.osfans.trime.core.KeyValue
 import com.osfans.trime.core.RimeApi
 import com.osfans.trime.core.RimeKeyMapping
 import com.osfans.trime.core.RimeMessage
+import com.osfans.trime.core.DictionaryPreparation
+import com.osfans.trime.core.WanxiangLayout
 import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.data.db.ClipboardHelper
@@ -62,6 +64,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import splitties.systemservices.clipboardManager
 import splitties.systemservices.inputMethodManager
 import timber.log.Timber
@@ -70,6 +73,69 @@ import timber.log.Timber
 
 open class TrimeInputMethodService : LifecycleInputMethodService() {
     private lateinit var rime: RimeSession
+    internal val dictionaryPreparation get() = rime.run { dictionaryPreparation }
+    private var preparationView: PreparationKeyboardView? = null
+    private var preparationAscii = false
+
+    internal fun showImePicker() = inputMethodManager.showInputMethodPicker()
+
+    internal fun retryDictionary() {
+        if (dictionaryPreparation.value !is DictionaryPreparation.Failed) return
+        if (!rime.run { isReady }) {
+            RimeDaemon.restartRime(fullCheck = true)
+            return
+        }
+        postRimeJob {
+            if (dictionaryPreparation.value is DictionaryPreparation.Failed) {
+                runCatching { deploy() }.onFailure { Timber.w(it, "Dictionary retry failed") }
+            }
+        }
+    }
+
+    internal fun switchWanxiangLayout(schema: String) {
+        if (!WanxiangLayout.isSupported(schema) || dictionaryPreparation.value != DictionaryPreparation.Ready) return
+        postRimeJob {
+            if (statusCached.schemaId != schema && selectSchema(schema)) {
+                setRuntimeOption("ascii_mode", false)
+            }
+        }
+    }
+
+    internal fun setPreparationAscii(enabled: Boolean) {
+        preparationAscii = enabled
+        preparationView?.refreshEditor()
+    }
+
+    internal fun isPreparationAscii() = preparationAscii
+
+    private fun allowUnpreparedCharacters(): Boolean {
+        val info = currentInputEditorInfo ?: return false
+        return PreparationKeyPolicy.allowCharacters(
+            info.inputType,
+            info.imeOptions,
+            preparationAscii || rime.run { statusCached.isAsciiMode && !statusCached.isDisabled },
+            physical = false,
+        )
+    }
+
+    internal fun dispatchUnpreparedKey(keyCode: Int, metaState: Int = 0): Boolean {
+        if (dictionaryPreparation.value == DictionaryPreparation.Ready) return false
+        if (PreparationKeyPolicy.allowKey(keyCode, allowUnpreparedCharacters())) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_SPACE -> commitText(" ")
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> handleReturnKey()
+                KeyEvent.KEYCODE_LANGUAGE_SWITCH -> showImePicker()
+                else -> sendDownUpKeyEvent(keyCode, metaState)
+            }
+        }
+        return true
+    }
+
+    internal fun dispatchUnpreparedText(text: String): Boolean {
+        if (dictionaryPreparation.value == DictionaryPreparation.Ready) return false
+        if (allowUnpreparedCharacters()) commitText(text)
+        return true
+    }
     private val jobs = Channel<Job>(capacity = Channel.UNLIMITED)
 
     private val prefs = AppPrefs.defaultInstance()
@@ -197,6 +263,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         prefs.candidates.registerOnChangeListener(recreateCandidatesViewListener)
         // ensure theme and color managers are initialized after rime is ready
         lifecycleScope.launch {
+            dictionaryPreparation.first { it == DictionaryPreparation.Ready }
             rime.runOnReady {
                 ThemeManager.init(resources.configuration)
                 ThemeManager.addOnChangedListener(onThemeChangeListener)
@@ -297,7 +364,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
                 }
 
             is RimeMessage.DeployMessage -> {
-                if (it.data == RimeMessage.DeployMessage.State.Success) {
+                if (it.data == RimeMessage.DeployMessage.State.Success && inputView != null) {
                     // The deployment may have refreshed the current theme's artifact.
                     val themeId = ThemeManager.prefs.selectedTheme.getValue()
                     lifecycleScope.launch { ThemeManager.selectTheme(themeId) }
@@ -310,6 +377,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
 
     private fun replaceInputView(scope: ThemeScope): InputView {
         val newInputView = InputView(this, rime, scope)
+        preparationView = null
         setInputView(newInputView)
         inputDeviceManager.setInputView(newInputView)
         inputView = newInputView
@@ -357,7 +425,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         if (action == null) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         } else {
-            currentInputConnection.performEditorAction(action)
+            currentInputConnection?.performEditorAction(action)
         }
     }
 
@@ -485,7 +553,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
 
     override fun onComputeInsets(outInsets: Insets) {
         if (inputDeviceManager.useVirtualKeyboard) {
-            inputView?.keyboardView?.getLocationInWindow(inputViewLocation)
+            (inputView?.keyboardView ?: preparationView?.board)?.getLocationInWindow(inputViewLocation)
             outInsets.apply {
                 contentTopInsets = inputViewLocation[1]
                 visibleTopInsets = inputViewLocation[1]
@@ -513,7 +581,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         val scope = themeScope
         if (scope == null) {
             Timber.w("ThemeScope is not ready yet; deferring input view creation")
-            return null
+            return PreparationKeyboardView(this).also { preparationView = it }
         }
         replaceInputViews(scope)
         // We will call `setInputView` by ourselves. This is fine.
@@ -544,6 +612,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         restarting: Boolean,
     ) {
         ClipboardHelper.setInputType(attribute.inputType)
+        if (!restarting) preparationAscii = false
         composingText = ""
         Timber.d("onStartInput: restarting=$restarting")
         val isNullType = attribute.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL
@@ -576,6 +645,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         restarting: Boolean,
     ) {
         Timber.d("onStartInputView: restarting=$restarting")
+        preparationView?.refreshEditor()
         if (inputView == null) themeScope?.let { replaceInputViews(it) }
         InputFeedbackManager.startInput()
         postRimeJob {
@@ -754,6 +824,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     private fun forwardKeyEvent(event: KeyEvent): Boolean {
+        if (dictionaryPreparation.value != DictionaryPreparation.Ready) return false
         val keyVal = KeyValue.fromKeyEvent(event)
         if (keyVal.value != RimeKeyMapping.RimeKey_VoidSymbol) {
             val modifiers = KeyModifiers.fromKeyEvent(event)

@@ -5,6 +5,8 @@
 
 package com.osfans.trime.core
 
+import androidx.core.content.edit
+import androidx.preference.PreferenceManager
 import com.osfans.trime.BuildConfig
 import com.osfans.trime.core.data.DataManager
 import com.osfans.trime.core.data.UserDataManager
@@ -13,13 +15,16 @@ import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.userdict.UserDictManager
 import com.osfans.trime.data.userdict.WanxiangTransfer
 import com.osfans.trime.ime.core.InlinePreeditMode
+import com.osfans.trime.util.appContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,6 +33,7 @@ import kotlinx.coroutines.withTimeout
 import timber.log.Timber
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -42,6 +48,15 @@ class Rime :
     override val lifecycle get() = lifecycleRegistry
 
     override val messageFlow = messageFlow_.asSharedFlow()
+
+    private val preparation = MutableStateFlow<DictionaryPreparation>(DictionaryPreparation.Preparing)
+    override val dictionaryPreparation = preparation.asStateFlow()
+
+    @Volatile
+    override var t9Input: String = ""
+        private set
+
+    private val layoutPrefs by lazy { PreferenceManager.getDefaultSharedPreferences(appContext) }
 
     override val isReady: Boolean
         get() = lifecycle.currentState == RimeLifecycle.State.READY
@@ -65,7 +80,7 @@ class Rime :
         RimeDispatcher(
             object : RimeDispatcher.RimeController {
                 override fun nativeStartup() {
-                    startRime(false)
+                    prepareDictionary(false)
                     lifecycleRegistry.emitEvent(RimeLifecycle.Event.ON_READY)
                 }
 
@@ -100,45 +115,21 @@ class Rime :
     }
 
     override suspend fun deploy() = lock.withLock {
-        UserDataManager.sync()
-        val deployFinished = CompletableDeferred<Boolean>()
-        val deployHandler: (RimeMessage<*>) -> Unit = { message ->
-            if (message is RimeMessage.DeployMessage) {
-                when (message.data) {
-                    RimeMessage.DeployMessage.State.Start -> Unit
-
-                    RimeMessage.DeployMessage.State.Success -> {
-                        deployFinished.complete(true)
-                    }
-
-                    RimeMessage.DeployMessage.State.Failure -> {
-                        deployFinished.complete(false)
-                    }
-                }
-            }
-        }
-        registerRimeMessageHandler(deployHandler)
+        preparation.value = DictionaryPreparation.Preparing
         try {
-            withRimeContext {
-                exitRime()
-                startRime(true)
-            }
-            val success =
-                withContext(Dispatchers.IO) {
-                    withTimeout(5.minutes) {
-                        deployFinished.await()
-                    }
-                }
-            check(success) { "Rime deploy failed" }
-        } finally {
-            unregisterRimeMessageHandler(deployHandler)
+            UserDataManager.sync()
+        } catch (error: Exception) {
+            preparation.value = DictionaryPreparation.Failed(error.localizedMessage)
+            throw error
+        }
+        withRimeContext {
+            check(prepareDictionary(true, restart = true)) { "Rime deploy failed" }
         }
     }
 
     override suspend fun updateConfig() = lock.withLock {
         withRimeContext {
-            exitRime()
-            startRime(false)
+            check(prepareDictionary(false, restart = true)) { "Rime config update failed" }
         }
     }
 
@@ -295,13 +286,46 @@ class Rime :
 
     override suspend fun selectedSchemaId(): String = withRimeContext { getCurrentRimeSchema() }
 
-    override suspend fun selectSchema(schemaId: String) = withRimeContext { selectRimeSchema(schemaId) }
+    override suspend fun selectSchema(schemaId: String) = withRimeContext {
+        if (WanxiangLayout.isSupported(schemaId) && getRimeSchemaList().none { it.id == schemaId }) {
+            return@withRimeContext false
+        }
+        selectRimeSchema(schemaId).also { selected ->
+            if (selected) {
+                layoutPrefs.edit {
+                    if (WanxiangLayout.isSupported(schemaId)) putString(WanxiangLayout.PREFERENCE, schemaId)
+                    else remove(WanxiangLayout.PREFERENCE)
+                }
+                emitResponse()
+            }
+        }
+    }
 
     override suspend fun currentSchema(): RimeSchema = withRimeContext {
         RimeSchema(getCurrentRimeSchema())
     }
 
-    override suspend fun commitComposition(): Boolean = withRimeContext { commitRimeComposition().also { if (it) emitResponse() } }
+    override suspend fun commitComposition(): Boolean = withRimeContext { commitCompositionInner() }
+
+    override suspend fun commitLiteral(text: String) = withRimeContext {
+        commitCompositionInner()
+        handleRimeMessage(4, arrayOf(CommitProto(text)))
+    }
+
+    private fun commitCompositionInner(): Boolean {
+        if (getCurrentRimeSchema() == WanxiangLayout.NINE && !getRimeOption("ascii_mode")) {
+            val context = getRimeContext()
+            val raw = context.input
+            if (raw.any { it in '1'..'9' } &&
+                (context.composition.commitTextPreview.isNullOrEmpty() || context.composition.commitTextPreview == raw)
+            ) {
+                clearRimeComposition()
+                emitResponse(CommitProto(T9Pinyin.display(raw).trimEnd('\'')))
+                return true
+            }
+        }
+        return commitRimeComposition().also { if (it) emitResponse() }
+    }
 
     override suspend fun clearComposition() = withRimeContext {
         clearRimeComposition()
@@ -310,6 +334,24 @@ class Rime :
 
     override suspend fun getRawInput(): String = withRimeContext {
         getRimeRawInput()
+    }
+
+    override suspend fun replaceT9Input(expected: String, replacement: String): Boolean = withRimeContext {
+        if (preparation.value != DictionaryPreparation.Ready ||
+            getCurrentRimeSchema() != WanxiangLayout.NINE || getRimeOption("ascii_mode") ||
+            !replacement.all { it in 'a'..'z' || it in '2'..'9' || it == '\'' } ||
+            getRimeRawInput() != expected
+        ) {
+            return@withRimeContext false
+        }
+        val changed = try {
+            setRimeRawInput(replacement)
+        } catch (error: Exception) {
+            Timber.w(error, "Failed to update T9 input")
+            false
+        }
+        if (changed) emitResponse()
+        changed
     }
 
     override suspend fun setRuntimeOption(
@@ -331,12 +373,49 @@ class Rime :
         startIndex: Int,
         limit: Int,
     ): Array<CandidateProto> = withRimeContext {
-        getRimeCandidates(startIndex, limit)
+        val candidates = getRimeCandidates(startIndex, limit)
+        if (getCurrentRimeSchema() == WanxiangLayout.NINE) withoutComments(candidates) else candidates
     }
 
     override suspend fun setCandidatePagingMode(enabled: Boolean) = withRimeContext {
         pagingMode = enabled
         emitResponse()
+    }
+
+    private fun prepareDictionary(fullCheck: Boolean, restart: Boolean = false): Boolean {
+        preparation.value = DictionaryPreparation.Preparing
+        val result = AtomicReference<RimeMessage.DeployMessage.State?>()
+        val handler: (RimeMessage<*>) -> Unit = { message ->
+            if (message is RimeMessage.DeployMessage) result.set(message.data)
+        }
+        registerRimeMessageHandler(handler)
+        try {
+            if (restart) {
+                exitRime()
+            }
+            startRime(fullCheck)
+            joinRimeMaintenance()
+            val outcome = result.get()
+            if (outcome == RimeMessage.DeployMessage.State.Failure ||
+                (fullCheck && outcome != RimeMessage.DeployMessage.State.Success)
+            ) {
+                preparation.value = DictionaryPreparation.Failed()
+                return false
+            }
+            WanxiangLayout.restore(
+                layoutPrefs.getString(WanxiangLayout.PREFERENCE, null),
+                getRimeSchemaList().map { it.id },
+            )?.let { selectRimeSchema(it) }
+            emitResponse()
+            preparation.value = DictionaryPreparation.Ready
+            return true
+        } catch (error: Exception) {
+            Timber.e(error, "Failed to prepare Rime dictionary")
+            preparation.value = DictionaryPreparation.Failed(error.localizedMessage)
+            return false
+        } finally {
+            unregisterRimeMessageHandler(handler)
+        }
     }
 
     private fun startRime(fullCheck: Boolean, recoverDictionary: Boolean = true) {
@@ -363,6 +442,17 @@ class Rime :
 
     private fun processKeyInner(value: Int, modifiers: Int, isVirtual: Boolean): Boolean {
         lastAsciiTipsText = asciiTipsText(getRimeStatus())
+        if (value == RimeKeyMapping.RimeKey_Return && modifiers == 0 &&
+            getCurrentRimeSchema() == WanxiangLayout.NINE && !getRimeOption("ascii_mode")
+        ) {
+            val raw = getRimeRawInput()
+            if (raw.any { it in '1'..'9' } || T9Pinyin.hasLocks(raw)) {
+                val pinyin = T9Pinyin.display(raw, getRimeCandidates(0, 1).firstOrNull()?.comment.orEmpty())
+                clearRimeComposition()
+                emitResponse(CommitProto(pinyin.trimEnd('\'')))
+                return true
+            }
+        }
         val handled = processRimeKey(value, modifiers)
         emitResponse()
         if (!handled) {
@@ -385,17 +475,35 @@ class Rime :
 
     private fun emitResponse(commit: CommitProto? = null) {
         val response = getRimeResponse(pagingMode)
+        val isT9 = response.status.schemaId == WanxiangLayout.NINE && !response.status.isAsciiMode
+        t9Input = if (isT9) getRimeRawInput() else ""
+        val composition = response.composition
+        val preedit = composition.preedit.orEmpty()
+        val display = if (isT9 && preedit.isNotEmpty()) {
+            val comment = response.candidates.candidates.getOrNull(response.candidates.highlighted)?.comment.orEmpty()
+            composition.copy(
+                preedit = T9Pinyin.display(preedit, comment),
+                commitTextPreview = composition.commitTextPreview?.let {
+                    if (it == preedit || it == t9Input) T9Pinyin.display(it, comment) else it
+                },
+            )
+        } else {
+            composition
+        }
         handleRimeMessage(4, arrayOf(commit ?: response.commit))
-        handlePreedit(response.composition)
+        handlePreedit(display)
         if (response.composition.length <= 0 && lastAsciiTipsText != asciiTipsText(response.status)) {
             showAsciiSwitchTips(response.status)
         }
         when (val candidates = response.candidates) {
-            is Candidates.Paged -> handleRimeMessage(7, arrayOf(candidates))
-            is Candidates.Bulk -> handleRimeMessage(9, arrayOf(candidates))
+            is Candidates.Paged -> handleRimeMessage(7, arrayOf(if (isT9) candidates.copy(candidates = withoutComments(candidates.candidates)) else candidates))
+            is Candidates.Bulk -> handleRimeMessage(9, arrayOf(if (isT9) candidates.copy(candidates = withoutComments(candidates.candidates)) else candidates))
         }
         handleRimeMessage(8, arrayOf(response.status))
     }
+
+    private fun withoutComments(candidates: Array<CandidateProto>) =
+        Array(candidates.size) { index -> candidates[index].copy(comment = "") }
 
     private fun handlePreedit(composition: CompositionProto) {
         val mode = if (isNullInputType) {
@@ -491,8 +599,7 @@ class Rime :
         asciiSwitchTipsJob?.cancel()
         asciiSwitchTipsJob = lifecycleScope.launch {
             delay(1000L)
-            val ctx = getRimeContext()
-            handleRimeMessage(6, arrayOf(ctx.composition))
+            withRimeContext { emitResponse() }
         }
     }
 
@@ -505,6 +612,7 @@ class Rime :
     fun startup(): Boolean {
         if (!UserDataManager.isStorageAvailable()) {
             Timber.w("Skip starting rime: storage not available!")
+            preparation.value = DictionaryPreparation.Failed("请先打开 App 完成初始设置")
             return false
         }
         if (lifecycle.currentState != RimeLifecycle.State.STOPPED) {
@@ -512,6 +620,7 @@ class Rime :
             return false
         }
         registerRimeMessageHandler(::handleRimeMessage)
+        preparation.value = DictionaryPreparation.Preparing
         lifecycleRegistry.emitEvent(RimeLifecycle.Event.ON_START)
         dispatcher.start()
         return true

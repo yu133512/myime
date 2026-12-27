@@ -204,6 +204,13 @@ class InputView(
                     },
                 )
                 add(
+                    DictionaryStatusView(service),
+                    lParams(matchParent, dp(inputBar.themedHeight)) {
+                        topOfParent()
+                        centerHorizontally()
+                    },
+                )
+                add(
                     leftPaddingSpace,
                     lParams {
                         below(inputBar.view)

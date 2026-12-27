@@ -38,6 +38,7 @@ data class TextKeyboard(
     val keyPressOffsetX: Float = 0f,
     val keyPressOffsetY: Float = 0f,
     val importPreset: String = "",
+    val wanxiangLayout: Boolean = false,
     val keys: List<TextKey> = emptyList(),
 ) {
     enum class LabelTransform {
