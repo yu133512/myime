@@ -792,7 +792,7 @@ def check_voice_install(module):
             archive.addfile(entry, BytesIO(content))
 
     with TemporaryDirectory() as tmp:
-        root = Path(tmp)
+        root = Path(tmp).resolve()  # The macOS temporary directory is behind a symlink.
         cache = root / "cache"
         cache.mkdir()
         destination = root / "voice"
