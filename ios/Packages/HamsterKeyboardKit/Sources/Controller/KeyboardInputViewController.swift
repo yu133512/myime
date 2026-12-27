@@ -1290,18 +1290,6 @@ private extension KeyboardInputViewController {
     return pendingInput.undoLastCharacter()
   }
 
-  func deferStartupInput(_ action: @escaping @MainActor () -> Void, requiresEngine: Bool = false,
-                         isCharacter: Bool = false) -> Bool {
-    guard rimeStartupPending else { return false }
-    updateRimeInputTarget()
-    guard requiresEngine || !pendingInput.isEmpty else { return false }
-    pendingDocument = textDocumentProxy.documentIdentifier
-    if !pendingInput.append((inputLayout, action), isCharacter: isCharacter), rimeWaitMessage == nil {
-      showVoiceMessage("按键等待队列已满，请稍候")
-    }
-    return true
-  }
-
   private func replayStartupInput() {
     guard let document = pendingDocument else { return }
     let version = inputTargetVersion
@@ -1462,5 +1450,20 @@ extension UIKeyboardType {
     case .numberPad, .numbersAndPunctuation, .phonePad, .decimalPad, .asciiCapableNumberPad: return true
     default: return false
     }
+  }
+}
+
+// Shared with the command and nine-grid handlers in other files.
+extension KeyboardInputViewController {
+  func deferStartupInput(_ action: @escaping @MainActor () -> Void, requiresEngine: Bool = false,
+                         isCharacter: Bool = false) -> Bool {
+    guard rimeStartupPending else { return false }
+    updateRimeInputTarget()
+    guard requiresEngine || !pendingInput.isEmpty else { return false }
+    pendingDocument = textDocumentProxy.documentIdentifier
+    if !pendingInput.append((inputLayout, action), isCharacter: isCharacter), rimeWaitMessage == nil {
+      showVoiceMessage("按键等待队列已满，请稍候")
+    }
+    return true
   }
 }
