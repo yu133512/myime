@@ -37,6 +37,16 @@ final class AITests: XCTestCase {
     }
   }
 
+  func testDictationHasItsOwnPromptAndIsNotOfferedAsAButton() throws {
+    XCTAssertEqual(AIAction.allCases, [.polish, .correct, .translate, .reply])
+    let body = try AIWire.body(model: "model", action: .dictation, text: "你好吗")
+    let request = try JSONDecoder().decode(AIWire.Request.self, from: body)
+    let system = try XCTUnwrap(request.messages.first?.content)
+    XCTAssertTrue(system.contains("语音识别") && system.contains("标点"))
+    XCTAssertFalse(system.contains("{start}"))
+    XCTAssertEqual(request.messages.last?.content, "<<<MYIME_TEXT>>>\n你好吗\n<<<END_MYIME_TEXT>>>")
+  }
+
   func testEndpointNormalizationAndLocalHTTPOnly() throws {
     let expected = "https://example.invalid/v1/chat/completions"
     XCTAssertEqual(try AIEndpoint(" https://example.invalid/v1/// \n").url.absoluteString, expected)

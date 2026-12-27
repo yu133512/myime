@@ -5,7 +5,7 @@ import UIKit
 @MainActor
 final class KeyboardVoiceController {
   private static var preferred = KeyboardVoiceSession.Attempt.background
-  private let direct = VoiceSessionStore()
+  private let direct: VoiceSessionStore
   private let transfer = VoiceTransferStore()
   private weak var keyboard: KeyboardInputViewController?
   private var target: KeyboardVoiceTarget?
@@ -26,12 +26,23 @@ final class KeyboardVoiceController {
   private var launchFailure: VoiceSessionStore.Failure?
   private var lastDraftText: String?
   private var meter: Double = 0
+  /// The recognized text while AI cleans it up. It is already visible as a draft.
+  private var refining: (text: String, send: Bool)?
+  private var refinement: Task<Void, Never>?
+
+  // Replaced in tests.
+  var launchInBackground = VoiceBackgroundLaunch.request
+  var canRefine: @MainActor () -> Bool = { VoiceRefinement.isAvailable }
+  var refineText: @MainActor (String) async -> String? = { await VoiceRefinement.refine($0) }
 
   var isHostActive: Bool { active }
   var isPresenting: Bool { panel != nil }
   private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-  init(keyboard: KeyboardInputViewController) { self.keyboard = keyboard }
+  init(keyboard: KeyboardInputViewController, direct: VoiceSessionStore = VoiceSessionStore()) {
+    self.keyboard = keyboard
+    self.direct = direct
+  }
 
   func appear() {
     visible = true
@@ -48,6 +59,7 @@ final class KeyboardVoiceController {
   }
 
   func disappear() {
+    insertUnrefined(send: false)
     cancelDirect(clearMark: true)
     visible = false
     notifications.removeAll()
@@ -56,6 +68,7 @@ final class KeyboardVoiceController {
 
   func hostActive(_ active: Bool) {
     if !active {
+      insertUnrefined(send: false)
       cancelDirect(clearMark: true)
       lastInput = nil
     }
@@ -86,7 +99,7 @@ final class KeyboardVoiceController {
     guard let session, session.id == id else { return }
     if cancelled {
       cancelDirect(clearMark: true)
-    } else if session.acknowledged {
+    } else if session.acknowledged, refining == nil {
       finish(send: false)
     }
     // Early release leaves the session recording once the app acknowledges it.
@@ -134,6 +147,7 @@ final class KeyboardVoiceController {
       dismissPanel()
       let panel = KeyboardVoicePanel(style: keyboard.keyboardSurfaceStyle)
       self.panel = panel
+      panel.sendsTextToAI = canRefine()
       panel.cancel = { [weak self] in self?.cancelDirect(clearMark: true) }
       panel.finish = { [weak self] send in self?.finish(send: send) }
       panel.backspace = { [weak self] in self?.backspace() }
@@ -154,7 +168,7 @@ final class KeyboardVoiceController {
         }
       }
       if attempt == .background {
-        VoiceBackgroundLaunch.request { [weak self] failure in
+        launchInBackground { [weak self] failure in
           guard let self, self.session?.id == id, self.session?.acknowledged == false else { return }
           self.launchFailure = failure
           // A running app may still answer the notification, but not a cold one.
@@ -182,10 +196,16 @@ final class KeyboardVoiceController {
       // An update may have arrived while the host was still applying the mark.
       lastDraftText = nil
       displayDraft(session.transcript)
-      panel?.render(session.finishing ? "正在完成识别…" : "正在听", text: session.transcript,
-                    level: session.finishing ? 0 : meter, canFinish: !session.finishing,
-                    showsDraft: draft.showsMarkedText)
+      if refining != nil {
+        panel?.showRefining(session.transcript, showsDraft: draft.showsMarkedText)
+      } else {
+        panel?.render(session.finishing ? "正在完成识别…" : "正在听", text: session.transcript,
+                      level: session.finishing ? 0 : meter, canFinish: !session.finishing,
+                      showsDraft: draft.showsMarkedText)
+      }
     }
+    // The app has already ended its side of the session.
+    guard refining == nil else { return }
     if !session.acknowledged && now >= ackDeadline {
       let reason = launchFailure ?? .init(session.attempt == .background ? "background.ack" : "standby.ack",
                                         1, "主 App 未确认录音已开始。")
@@ -236,23 +256,57 @@ final class KeyboardVoiceController {
       cancelDirect(clearMark: true)
       openLegacy()
     case let .completed(text, send):
-      guard let keyboard, let proxy = currentProxy() else {
-        cancelDirect(clearMark: false)
-        self.keyboard?.showVoiceMessage("无法确认原输入框，语音结果已丢弃。")
-        return
-      }
-      apply(draft.finish(text, send: send, context: context(proxy)), to: proxy)
-      if text.isEmpty && !send {
-        showFailure("没有识别到文字，请重说。")
+      if !text.isEmpty, currentProxy() != nil, canRefine() {
+        refine(text, send: send)
       } else {
-        cancelDirect(clearMark: false)
+        complete(text, send: send)
       }
     case let .failed(message):
       showFailure(message, clearMark: true)
     }
   }
 
+  private func complete(_ text: String, send: Bool) {
+    guard let keyboard, let proxy = currentProxy() else {
+      cancelDirect(clearMark: false)
+      self.keyboard?.showVoiceMessage("无法确认原输入框，语音结果已丢弃。")
+      return
+    }
+    apply(draft.finish(text, send: send, context: context(proxy)), to: proxy)
+    if text.isEmpty && !send {
+      showFailure("没有识别到文字，请重说。")
+    } else {
+      cancelDirect(clearMark: false)
+    }
+  }
+
+  private func refine(_ text: String, send: Bool) {
+    guard let id = session?.id else { return }
+    refining = (text, send)
+    displayDraft(text)
+    panel?.showRefining(text, showsDraft: draft.showsMarkedText)
+    refinement = Task { [weak self, refineText = self.refineText] in
+      let refined = await refineText(text)
+      guard let self, self.session?.id == id, self.refining != nil else { return }
+      self.refining = nil
+      self.complete(refined ?? text, send: send)
+      if refined == nil { self.keyboard?.showVoiceMessage("AI 整理未完成，已保留原文。") }
+    }
+  }
+
+  /// Leaving during the cleanup must not lose what was said.
+  private func insertUnrefined(send: Bool) {
+    guard let refining else { return }
+    self.refining = nil
+    refinement?.cancel()
+    complete(refining.text, send: send)
+  }
+
   private func finish(send: Bool) {
+    if let refining {
+      insertUnrefined(send: refining.send)
+      return
+    }
     guard let session, session.acknowledged, !session.finishing else { return }
     self.session?.finish(send: send)
     panel?.render("正在完成识别…", text: session.transcript, level: 0, canFinish: false,
@@ -327,6 +381,9 @@ final class KeyboardVoiceController {
     self.session = nil
     task?.cancel()
     task = nil
+    refining = nil
+    refinement?.cancel()
+    refinement = nil
     try? direct.cancel(session.id)
     if clearMark, let proxy = currentProxy() {
       apply(draft.cancel(), to: proxy)

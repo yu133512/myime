@@ -6,6 +6,9 @@ final class KeyboardVoicePanel: UIView {
   var finish: ((Bool) -> Void)?
   var backspace: (() -> Void)?
   var retry: (() -> Void)?
+  var sendsTextToAI = false {
+    didSet { privacy.text = sendsTextToAI ? "录音只在本机识别，文字会发给 AI 整理" : "只在本机识别，不上传" }
+  }
 
   private let title = KeyboardSurfaceStyle.label(style: .headline)
   private let transcript = KeyboardSurfaceStyle.label(style: .body)
@@ -157,6 +160,13 @@ final class KeyboardVoicePanel: UIView {
     }
     let start = layout.characterRange(forGlyphRange: first, actualGlyphRange: nil).location
     transcript.text = (fallbackText as NSString).substring(from: start)
+  }
+
+  func showRefining(_ text: String, showsDraft: Bool) {
+    render("AI 整理中…", text: text, level: 0, canFinish: false, showsDraft: showsDraft)
+    doneButton.caption = "用原文"
+    doneButton.accessibilityLabel = "用原文"
+    doneButton.isEnabled = true
   }
 
   func showFailure(_ message: String) {

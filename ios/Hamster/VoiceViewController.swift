@@ -28,6 +28,8 @@ final class VoiceViewController: UITableViewController, VoicePageRouting {
   private var visible = false
   private var autoStart = false
   private var openedFromKeyboard = false
+  /// Recognized text that AI is still cleaning up.
+  private var unrefined: String?
   private var subscriptions = Set<AnyCancellable>()
 
   private let status = UILabel()
@@ -37,6 +39,25 @@ final class VoiceViewController: UITableViewController, VoicePageRouting {
   private lazy var restartButton = button("开始录音", action: #selector(start))
   private lazy var copyButton = button("复制", action: #selector(copyResult))
   private lazy var standbyButton = button("待命时长", action: #selector(standbySettings))
+  private lazy var refinementRow: UIView = {
+    let label = UILabel()
+    label.text = "说完用 AI 整理"
+    label.font = .preferredFont(forTextStyle: .body)
+    label.adjustsFontForContentSizeCategory = true
+    label.numberOfLines = 0
+    let toggle = UISwitch()
+    toggle.isOn = VoiceRefinement.isEnabled
+    toggle.accessibilityLabel = label.text
+    toggle.addAction(UIAction { [weak toggle] _ in
+      if let toggle { VoiceRefinement.isEnabled = toggle.isOn }
+    }, for: .valueChanged)
+    toggle.setContentHuggingPriority(.required, for: .horizontal)
+    toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
+    let row = UIStackView(arrangedSubviews: [label, toggle])
+    row.alignment = .center
+    row.spacing = 12
+    return row
+  }()
   private lazy var diagnosticsButton = button("复制诊断信息", action: #selector(copyDiagnostics))
   private lazy var settingsButton = button("去设置开启麦克风", action: #selector(openSettings))
 
@@ -72,6 +93,7 @@ final class VoiceViewController: UITableViewController, VoicePageRouting {
     [
       [status, transcript],
       [cancelButton, restartButton, finishButton, copyButton, settingsButton].filter { !$0.isHidden },
+      [refinementRow],
       [standbyButton, diagnostics, diagnosticsButton],
     ]
   }
@@ -83,7 +105,11 @@ final class VoiceViewController: UITableViewController, VoicePageRouting {
   }
 
   override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-    section == 2 ? "语音只在本机识别。后台直接启动不可用时，可使用待命。" : nil
+    switch section {
+    case 2: return "说完后，把识别出的文字发给你在「AI 助手」里填写的接口，改正错字、补上标点。录音不会上传。没有配置 AI 时不生效；出错或超过 8 秒时保留原文。"
+    case 3: return "录音只在本机识别。后台直接启动不可用时，可使用待命。"
+    default: return nil
+    }
   }
 
   override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -196,22 +222,36 @@ final class VoiceViewController: UITableViewController, VoicePageRouting {
           self.update(.failed, message: "没有识别到文字，请重说。")
           return
         }
-        var message = self.openedFromKeyboard ? "语音请求已失效，请复制识别结果。" : "识别完成"
-        if let request = self.request {
-          if (try? self.store.publish(text, for: request)) == true {
-            self.request = nil
-            message = "请切回原来的 App，文字会自动填入。"
-          } else {
-            self.clearRequest()
-            message = "无法自动填入，请复制识别结果。"
-          }
+        guard VoiceRefinement.isAvailable else {
+          self.deliver(text)
+          return
         }
-        self.update(.result, message: message)
+        self.unrefined = text
+        self.update(.finishing, message: "AI 正在整理，请稍候…")
+        let refined = await VoiceRefinement.refine(text)
+        guard self.run == id, self.unrefined != nil else { return }
+        self.deliver(refined ?? text)
       } catch {
         guard self.run == id else { return }
         self.stopIfActive("录音处理失败，请重说。")
       }
     }
+  }
+
+  private func deliver(_ text: String) {
+    unrefined = nil
+    transcript.text = text
+    var message = openedFromKeyboard ? "语音请求已失效，请复制识别结果。" : "识别完成"
+    if let request {
+      if (try? store.publish(text, for: request)) == true {
+        self.request = nil
+        message = "请切回原来的 App，文字会自动填入。"
+      } else {
+        clearRequest()
+        message = "无法自动填入，请复制识别结果。"
+      }
+    }
+    update(.result, message: message)
   }
 
   @objc private func cancel() {
@@ -243,6 +283,7 @@ final class VoiceViewController: UITableViewController, VoicePageRouting {
   private func abortRecording() {
     service.cancelForeground(run)
     run = UUID()
+    unrefined = nil
     work?.cancel()
     work = nil
     limit?.cancel()
@@ -250,6 +291,12 @@ final class VoiceViewController: UITableViewController, VoicePageRouting {
   }
 
   private func stopIfActive(_ message: String) {
+    // Leaving during the cleanup keeps the spoken text.
+    if let unrefined {
+      work?.cancel()
+      deliver(unrefined)
+      return
+    }
     guard phase == .starting || phase == .recording || phase == .finishing else { return }
     abortRecording()
     transcript.text = ""

@@ -3,6 +3,10 @@ import Foundation
 
 public enum AIAction: String, CaseIterable, Codable, Sendable {
   case polish, correct, translate, reply
+  case dictation
+
+  /// The actions offered as buttons. Dictation only runs after voice input.
+  public static let allCases: [AIAction] = [.polish, .correct, .translate, .reply]
 
   public var title: String {
     switch self {
@@ -10,6 +14,7 @@ public enum AIAction: String, CaseIterable, Codable, Sendable {
     case .correct: return "纠错"
     case .translate: return "翻译"
     case .reply: return "回复"
+    case .dictation: return "语音整理"
     }
   }
 }

@@ -51,7 +51,7 @@
 		</dict>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>当你点击 AI 助手并使用自己设置的局域网接口时，MyIME 需要访问该接口。</string>
+	<string>当你使用 AI 助手或语音整理，并设置了局域网接口时，MyIME 需要访问该接口。</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

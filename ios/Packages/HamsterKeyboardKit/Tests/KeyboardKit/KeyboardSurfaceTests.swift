@@ -215,6 +215,7 @@ final class KeyboardSurfaceTests: XCTestCase {
         voice.leadingAnchor.constraint(equalTo: keyboard.leadingAnchor),
         voice.trailingAnchor.constraint(equalTo: keyboard.trailingAnchor),
       ])
+      voice.sendsTextToAI = true
       voice.render("正在听", text: "这段示例会显示在宿主输入框。", level: 0.74, canFinish: true, showsDraft: true)
     case .nineKey, .fullKey: break
     }

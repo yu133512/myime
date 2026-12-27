@@ -68,7 +68,7 @@ struct AISettingsPage: View {
         if let message { Text(message).foregroundStyle(.secondary) }
       } footer: {
         Text("测试使用已保存的配置，只发送固定短句「\(AIClient.connectionTestText)」。请先保存修改。")
-        Text("只有点击 AI 按钮时，才会把所显示的那段文字发给你填写的接口。费用和数据政策由该服务商决定。")
+        Text("点击 AI 按钮时，会把所显示的那段文字发给你填写的接口。配置好以后，语音输入说完的文字也会自动发去整理，可在「语音输入」里关闭。费用和数据政策由该服务商决定。")
       }
 
     }
