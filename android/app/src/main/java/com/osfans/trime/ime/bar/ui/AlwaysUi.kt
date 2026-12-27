@@ -112,7 +112,11 @@ class AlwaysUi(
             FrameLayout(ctx).apply {
                 addView(
                     voiceButton,
-                    FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, ctx.dp(36), Gravity.CENTER),
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        ctx.dp(36),
+                        Gravity.START or Gravity.CENTER_VERTICAL,
+                    ).apply { marginStart = ctx.dp(10) },
                 )
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f),
